@@ -8,6 +8,13 @@ const Helpers = {
   fmtDateTime: (iso) => new Date(iso).toLocaleString('es-DO', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }),
   esc: (s) => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]),
   todayISO: () => new Date().toISOString().slice(0, 10),
+  // Fecha local (YYYY-MM-DD) sin el corrimiento a UTC (en RD, después de las 8pm UTC ya es "mañana")
+  todayLocalISO: () => Helpers.localDateOf(new Date()),
+  localDateOf: (v) => {
+    const d = v instanceof Date ? v : new Date(v);
+    if (isNaN(d)) return '';
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  },
   isToday: (iso) => (iso || '').slice(0, 10) === Helpers.todayISO(),
   // Convierte el valor de un <input type="date"> (YYYY-MM-DD) a ISO string
   // usando el mediodía local, para evitar que el cambio de zona horaria
