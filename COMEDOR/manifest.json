@@ -1,0 +1,16 @@
+{
+  "name": "Minimarket Cibao Sur",
+  "short_name": "Cibao Sur",
+  "description": "Sistema de gestión comercial",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b1c2c",
+  "theme_color": "#0b1c2c",
+  "lang": "es",
+  "icons": [
+    { "src": "public/img/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "public/img/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ]
+}
