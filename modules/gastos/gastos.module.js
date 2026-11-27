@@ -1,12 +1,34 @@
 /* =====================================================================
    MÓDULO: GASTOS - Pago de servicio / gastos operativos
-   Visible para quien tenga el permiso 'gastos' asignado en Roles y Usuarios
-   (por defecto, solo el administrador, pero puede habilitarse para
-   cajeros/vendedores). Si un cajero/vendedor paga en efectivo, el monto
-   se descuenta de SU propia caja, para que el cierre cuadre correctamente.
+   MEJORA: Filtro por UNA sola fecha (por defecto: hoy), sin rango
+   MEJORA: KPI "Total" se recalcula según la fecha filtrada
    ===================================================================== */
 
 const GastosModule = {
+  // Fecha local (YYYY-MM-DD) para no desfasar el día por zona horaria
+  _localISO(d) {
+    d = d || new Date();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${d.getFullYear()}-${m}-${day}`;
+  },
+
+  // Filtro de una sola fecha (por defecto hoy). '' = todas.
+  _filtroFecha() {
+    if (!DateFilter) return { fecha: this._localISO() };
+    if (!DateFilter._state) DateFilter._state = {};
+    let f = DateFilter._state.gas || { fecha: this._localISO() };
+    if (f.desde !== undefined || f.hasta !== undefined) {
+      f = { fecha: this._localISO() };
+      DateFilter._state.gas = f;
+    }
+    if (f.fecha === undefined) {
+      f = { fecha: this._localISO() };
+      DateFilter._state.gas = f;
+    }
+    return f;
+  },
+
   render() {
     if (!AuthService.can('gastos')) {
       return `<div class="panel"><div class="panel-body" style="text-align:center;padding:40px;color:var(--muted)"> No tienes permiso para acceder a este módulo.</div></div>`;
@@ -14,33 +36,126 @@ const GastosModule = {
     const esAdmin = AuthService.isAdmin();
     const gastosTodos = [...DB.get('gastos')].sort((a, b) => new Date(b.fecha) - new Date(a.fecha));
     // Un cajero/vendedor solo ve sus propios pagos; el admin ve todos.
-    const gastos = (esAdmin || AuthService.tiene('gastos.verTodos')) ? gastosTodos : gastosTodos.filter(g => g.usuario === AuthService.session()?.username);
-    const hoy = gastos.filter(g => Helpers.isToday(g.fecha)).reduce((a, g) => a + g.monto, 0);
-    const total = gastos.reduce((a, g) => a + g.monto, 0);
+    const gastos = (esAdmin || AuthService.tiene('gastos.verTodos'))
+      ? gastosTodos
+      : gastosTodos.filter(g => g.usuario === AuthService.session()?.username);
+
+    // Totales históricos (siempre visibles, no dependen del filtro)
+    const totalHistorico = gastos.reduce((a, g) => a + g.monto, 0);
+
+    const hoyISO = this._localISO();
+    const filtro = this._filtroFecha();
 
     return `
     <div class="kpis">
-      <div class="kpi danger"><div class="ic"></div><div class="label">Gastos de hoy</div><div class="value">${Helpers.fmt(hoy)}</div></div>
-      <div class="kpi navy"><div class="ic"></div><div class="label">Total histórico</div><div class="value">${Helpers.fmt(total)}</div></div>
+      <div class="kpi danger">
+        <div class="label" id="gasTotalDiaLabel">Total del día</div>
+        <div class="value" id="gasTotalDiaValue">${Helpers.fmt(0)}</div>
+        <div class="sub" id="gasTotalDiaSub"></div>
+      </div>
+      <div class="kpi navy">
+        <div class="label">Histórico total</div>
+        <div class="value">${Helpers.fmt(totalHistorico)}</div>
+        <div class="sub">${gastos.length} gasto(s) registrado(s)</div>
+      </div>
     </div>
+
     <div class="panel">
       <div class="panel-head">
-        <div><h3> Pago de servicio / gastos</h3><div class="desc">Luz, agua, internet, alquiler, suministros, mantenimiento, etc.</div><div class="desc" id="gasDesc" style="font-weight:600"></div></div>
-        <div class="toolbar">${DateFilter.toolbar('gas')}
-        <button class="btn btn-teal btn-sm" onclick="GastosModule.formGasto()">+ Registrar pago</button></div>
+        <div>
+          <h3> Pago de servicio / gastos</h3>
+          <div class="desc">Luz, agua, internet, alquiler, suministros, mantenimiento, etc.</div>
+          <div class="desc" id="gasDesc" style="font-weight:600"></div>
+        </div>
+        <div class="toolbar">
+          <label style="font-size:12px;color:var(--muted);font-weight:600">Fecha</label>
+          <input type="date" id="gasFecha" class="select-sm" value="${filtro.fecha || hoyISO}" max="${hoyISO}" onchange="GastosModule.filterGastos()">
+          <button class="btn btn-outline btn-sm" onclick="GastosModule.setRango('hoy')">Hoy</button>
+          <button class="btn btn-outline btn-sm" onclick="GastosModule.setRango('todas')">Todas</button>
+          <button class="btn btn-teal btn-sm" onclick="GastosModule.formGasto()">+ Registrar pago</button>
+        </div>
       </div>
       <div class="panel-body flush table-wrap">
-        <table id="gasTable"><thead><tr><th>Fecha</th><th>Concepto</th><th>Categoría</th><th>Método</th><th>Monto</th><th>Registrado por</th></tr></thead>
-        <tbody>${gastos.length ? gastos.map(g => `<tr ${DateFilter.attrs(g.fecha, g.monto)}>
-          <td>${Helpers.fmtDateTime(g.fecha)}</td>
-          <td>${Helpers.esc(g.concepto)}</td>
-          <td>${Helpers.esc(g.categoria)}</td>
-          <td>${Helpers.cap(g.metodo)}</td>
-          <td>${Helpers.fmt(g.monto)}</td>
-          <td>${Helpers.esc(g.usuario)}</td>
-        </tr>`).join('') : ''}${DateFilter.vacioRow('gas', 6, 'No hay pagos de servicio en el rango de fechas seleccionado.')}</tbody></table>
+        <table id="gasTable">
+          <thead>
+            <tr>
+              <th>Fecha</th>
+              <th>Concepto</th>
+              <th>Categoría</th>
+              <th>Método</th>
+              <th>Monto</th>
+              <th>Registrado por</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${gastos.length ? gastos.map(g => this._rowGasto(g)).join('') : ''}
+            <tr id="gasVacio" style="display:none">
+              <td colspan="6" style="text-align:center;padding:28px;color:var(--muted)">
+                No hay pagos de servicio en la fecha seleccionada.
+              </td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </div>`;
+  },
+
+  _rowGasto(g) {
+    const f = this._localISO(new Date(g.fecha));
+    const q = Helpers.esc((g.concepto + ' ' + g.categoria + ' ' + g.usuario).toLowerCase());
+    return `<tr data-q="${q}" data-f="${f}" data-monto="${Number(g.monto) || 0}">
+      <td>${Helpers.fmtDateTime(g.fecha)}</td>
+      <td>${Helpers.esc(g.concepto)}</td>
+      <td>${Helpers.esc(g.categoria)}</td>
+      <td>${Helpers.cap(g.metodo)}</td>
+      <td>${Helpers.fmt(g.monto)}</td>
+      <td>${Helpers.esc(g.usuario)}</td>
+    </tr>`;
+  },
+
+  setRango(tipo) {
+    const input = document.getElementById('gasFecha');
+    if (!input) return;
+    if (tipo === 'hoy') {
+      input.value = this._localISO();
+    } else {
+      input.value = ''; // '' = mostrar todas
+    }
+    this.filterGastos();
+  },
+
+  filterGastos() {
+    const fecha = document.getElementById('gasFecha')?.value || '';
+    if (DateFilter && DateFilter._state) DateFilter._state.gas = { fecha };
+
+    let visibles = 0;
+    let totalFiltro = 0;
+
+    document.querySelectorAll('#gasTable tbody tr[data-q]').forEach(tr => {
+      const f = tr.dataset.f || '';
+      const monto = parseFloat(tr.dataset.monto) || 0;
+      const okFecha = !fecha || f === fecha;
+      tr.style.display = okFecha ? '' : 'none';
+      if (okFecha) {
+        visibles++;
+        totalFiltro += monto;
+      }
+    });
+
+    // Actualizar KPI del total filtrado
+    const labelEl = document.getElementById('gasTotalDiaLabel');
+    const valueEl = document.getElementById('gasTotalDiaValue');
+    const subEl   = document.getElementById('gasTotalDiaSub');
+
+    if (labelEl) labelEl.textContent = fecha ? 'Total del día' : 'Total filtrado';
+    if (valueEl) valueEl.textContent = Helpers.fmt(totalFiltro);
+    if (subEl) subEl.textContent = fecha ? Helpers.fmtDate(fecha) : 'Todas las fechas';
+
+    const vacio = document.getElementById('gasVacio');
+    if (vacio) vacio.style.display = visibles ? 'none' : '';
+
+    const desc = document.getElementById('gasDesc');
+    if (desc) desc.textContent = visibles ? `${visibles} gasto(s) en la fecha` : 'Sin gastos en la fecha';
   },
 
   formGasto() {
@@ -95,7 +210,6 @@ const GastosModule = {
     const esAdmin = AuthService.isAdmin();
 
     // Cajeros / vendedores: el pago en efectivo SALE de su propia caja.
-    // No se permite si la caja está cerrada o no tiene saldo suficiente.
     if (!esAdmin && metodo === 'efectivo') {
       const caja = CajaService.getEstado();
       if (!caja.abierta) {
@@ -115,8 +229,6 @@ const GastosModule = {
     });
     DB.save('gastos', gastos);
 
-    // Descuenta de la caja del usuario SOLO si fue en efectivo y no es admin,
-    // para que el dinero contado al cerrar caja cuadre con lo realmente disponible.
     if (!esAdmin && metodo === 'efectivo') {
       CajaService.descontarEfectivo(monto);
     }
@@ -130,12 +242,11 @@ const GastosModule = {
       tipo: 'egreso'
     });
     DB.save('contabilidad', contabilidad);
-    // DB.saveAll() eliminado — el debounce de 3s agrupa las escrituras
 
     Modal.close();
     Toast.show('Pago de servicio/gasto registrado.');
     App.refresh();
-    // En confirmarPagoGasto()
+
     AuditoriasModule.registrar('Gasto registrado', {
       concepto: concepto,
       categoria: categoria,

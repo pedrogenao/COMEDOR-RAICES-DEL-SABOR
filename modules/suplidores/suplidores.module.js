@@ -1,37 +1,75 @@
 /* =====================================================================
    MÓDULO: SUPLIDORES - Pago de facturas a proveedores/suplidores
-   (Cuentas por pagar a suplidores, no confundir con créditos a
-   clientes — eso ya se maneja en Créditos/Abonos).
-
-   MEJORAS v2:
-   - Detección de duplicados por ID + número + proveedor + fecha (no por monto).
-   - Admin puede editar y eliminar facturas aunque estén pagadas.
-   - Al eliminar una factura pagada se revierte el movimiento contable.
-   - Al editar una factura pagada se registra el ajuste contable.
-   - Nombre/Razón social en mayúsculas automático al escribir.
-   - Formato de teléfono automático: 829-222-2842.
+   MEJORAS v2 (mantenidas):
+   - Detección de duplicados por ID + número + proveedor + fecha
+   - Admin puede editar y eliminar facturas aunque estén pagadas
+   - Al eliminar una factura pagada se revierte el movimiento contable
+   - Al editar una factura pagada se registra el ajuste contable
+   - Nombre/Razón social en mayúsculas automático al escribir
+   - Formato de teléfono automático: 829-222-2842
+   MEJORA v3: Filtro por UNA sola fecha (por defecto: hoy), sin rango
+   MEJORA v4: KPI "Total pagado del día" recalculado con el filtro
    ===================================================================== */
 
 const SuplidoresModule = {
+  // ─── Filtro por una sola fecha ────────────────────────────────────
+  _localISO(d) {
+    d = d || new Date();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${d.getFullYear()}-${m}-${day}`;
+  },
+
+  _filtroFecha() {
+    if (!DateFilter) return { fecha: this._localISO() };
+    if (!DateFilter._state) DateFilter._state = {};
+    let f = DateFilter._state.sup || { fecha: this._localISO() };
+    if (f.desde !== undefined || f.hasta !== undefined) {
+      f = { fecha: this._localISO() };
+      DateFilter._state.sup = f;
+    }
+    if (f.fecha === undefined) {
+      f = { fecha: this._localISO() };
+      DateFilter._state.sup = f;
+    }
+    return f;
+  },
+
   render() {
-    const facturas   = [...DB.get('facturasSuplidores')].sort((a, b) => new Date(b.fecha) - new Date(a.fecha));
+    const facturas    = [...DB.get('facturasSuplidores')].sort((a, b) => new Date(b.fecha) - new Date(a.fecha));
     const proveedores = DB.get('proveedores');
-    const pendiente  = facturas.filter(f => f.estado !== 'pagada').reduce((a, f) => a + f.saldo, 0);
-    const pagadoHoy  = facturas.filter(f => f.estado === 'pagada' && Helpers.isToday(f.fecha)).reduce((a, f) => a + f.monto, 0);
+    const pendiente   = facturas.filter(f => f.estado !== 'pagada').reduce((a, f) => a + f.saldo, 0);
+
+    const hoy = this._localISO();
+    const filtro = this._filtroFecha();
 
     return `
     <div class="kpis">
       <div class="kpi warn"><div class="label">Pendiente a suplidores</div><div class="value">${Helpers.fmt(pendiente)}</div></div>
+      <div class="kpi ok" id="supKpiPagadoWrap">
+        <div class="label" id="supKpiPagadoLabel">Pagado del día</div>
+        <div class="value" id="supKpiPagadoValue">${Helpers.fmt(0)}</div>
+        <div class="sub" id="supKpiPagadoSub"></div>
+      </div>
       <div class="kpi navy"><div class="label">Proveedores registrados</div><div class="value">${proveedores.length}</div></div>
       <div class="kpi teal"><div class="label">Facturas registradas</div><div class="value">${facturas.length}</div></div>
     </div>
 
     <div class="panel">
       <div class="panel-head">
-        <div><h3> Pago a suplidores</h3><div class="desc">Cuentas por pagar a proveedores de mercancía y servicios</div><div class="desc" id="supDesc" style="font-weight:600"></div></div>
-        <div class="toolbar">${DateFilter.toolbar('sup', true)}
-          ${AuthService.tiene('suplidores.guardar') ? `<button class="btn btn-outline btn-sm" onclick="SuplidoresModule.quickProveedor()"> Proveedor</button>
-          <button class="btn btn-teal btn-sm" onclick="SuplidoresModule.formFactura()"> Factura de suplidor</button>` : ''}
+        <div>
+          <h3> Pago a suplidores</h3>
+          <div class="desc">Cuentas por pagar a proveedores de mercancía y servicios</div>
+          <div class="desc" id="supDesc" style="font-weight:600"></div>
+        </div>
+        <div class="toolbar">
+          <label style="font-size:12px;color:var(--muted);font-weight:600">Fecha</label>
+          <input type="date" id="supFecha" class="select-sm" value="${filtro.fecha || hoy}" max="${hoy}" onchange="SuplidoresModule.filterSup()">
+          <button class="btn btn-outline btn-sm" onclick="SuplidoresModule.setRango('hoy')">Hoy</button>
+          <button class="btn btn-outline btn-sm" onclick="SuplidoresModule.setRango('todas')">Todas</button>
+          ${AuthService.tiene('suplidores.guardar') ? `
+            <button class="btn btn-outline btn-sm" onclick="SuplidoresModule.quickProveedor()"> Proveedor</button>
+            <button class="btn btn-teal btn-sm" onclick="SuplidoresModule.formFactura()"> Factura de suplidor</button>` : ''}
         </div>
       </div>
       <div class="panel-body flush table-wrap">
@@ -40,29 +78,77 @@ const SuplidoresModule = {
             <th>Factura / Ref</th><th>Proveedor</th><th>Fecha</th>
             <th>Concepto</th><th>Monto</th><th>Saldo</th><th>Estado</th><th>Acciones</th>
           </tr></thead>
-          <tbody>${facturas.length
-            ? facturas.map(f => SuplidoresModule._row(f)).join('')
-            : ''
-          }${DateFilter.vacioRow('sup', 8, 'No hay facturas de suplidores en el rango de fechas seleccionado.')}</tbody>
+          <tbody>
+            ${facturas.length ? facturas.map(f => SuplidoresModule._row(f)).join('') : ''}
+            <tr id="supVacio" style="display:none">
+              <td colspan="8" style="text-align:center;padding:28px;color:var(--muted)">
+                No hay facturas de suplidores en la fecha seleccionada.
+              </td>
+            </tr>
+          </tbody>
         </table>
       </div>
     </div>`;
   },
 
+  // ─── Filtrado por fecha ───────────────────────────────────────────
+  setRango(tipo) {
+    const input = document.getElementById('supFecha');
+    if (!input) return;
+    if (tipo === 'hoy') input.value = this._localISO();
+    else input.value = ''; // todas
+    this.filterSup();
+  },
+
+  filterSup() {
+    const fecha = document.getElementById('supFecha')?.value || '';
+    if (DateFilter && DateFilter._state) DateFilter._state.sup = { fecha };
+
+    let visibles = 0;
+    let totalPagadoFiltro = 0;
+
+    document.querySelectorAll('#supTable tbody tr[data-q]').forEach(tr => {
+      const f = tr.dataset.f || '';
+      const pagado = parseFloat(tr.dataset.pagado) || 0;
+      const ok = !fecha || f === fecha;
+      tr.style.display = ok ? '' : 'none';
+      if (ok) {
+        visibles++;
+        totalPagadoFiltro += pagado;
+      }
+    });
+
+    // Actualizar KPI "Pagado del día"
+    const labelEl = document.getElementById('supKpiPagadoLabel');
+    const valueEl = document.getElementById('supKpiPagadoValue');
+    const subEl   = document.getElementById('supKpiPagadoSub');
+
+    if (labelEl) labelEl.textContent = fecha ? 'Pagado del día' : 'Pagado (todas)';
+    if (valueEl) valueEl.textContent = Helpers.fmt(totalPagadoFiltro);
+    if (subEl) subEl.textContent = fecha ? Helpers.fmtDate(fecha) : 'Histórico completo';
+
+    const vacio = document.getElementById('supVacio');
+    if (vacio) vacio.style.display = visibles ? 'none' : '';
+
+    const desc = document.getElementById('supDesc');
+    if (desc) desc.textContent = visibles ? `${visibles} factura(s) en la fecha` : 'Sin facturas en la fecha';
+  },
+
   // =====================================================================
-  // FILA DE TABLA
+  // FILA DE TABLA — calcula cuánto se ha pagado de cada factura
   // =====================================================================
   _row(f) {
-    const esAdmin   = AuthService.isAdmin();
-    const esPagada  = f.estado === 'pagada';
-    const puedePagadas = AuthService.tiene('suplidores.editarPagadas');
+    const esAdmin       = AuthService.isAdmin();
+    const esPagada      = f.estado === 'pagada';
+    const puedePagadas  = AuthService.tiene('suplidores.editarPagadas');
 
-    // Botones de acción según rol y estado
+    // Lo pagado de esta factura = monto original - saldo pendiente
+    const pagado = Math.max(0, (Number(f.monto) || 0) - (Number(f.saldo) || 0));
+
     const btnPagar = (!esPagada && AuthService.tiene('suplidores.pagar'))
       ? `<button class="btn btn-ok btn-sm" onclick="SuplidoresModule.pagarFactura(${f.id})"> Pagar</button>`
       : '';
 
-    // El admin puede editar/eliminar incluso facturas pagadas
     const btnEditar = (AuthService.tiene('suplidores.guardar') && (puedePagadas || !esPagada))
       ? `<button class="btn btn-outline btn-sm" onclick="SuplidoresModule.editarFactura(${f.id})" title="Editar factura">✏️</button>`
       : '';
@@ -75,7 +161,10 @@ const SuplidoresModule = {
       ? `<span style="font-size:11px;color:var(--muted)">—</span>`
       : '';
 
-    return `<tr ${DateFilter.attrs(f.fecha, f.monto, !esPagada)}>
+    const fechaISO = this._localISO(new Date(f.fecha));
+    const q = Helpers.esc((f.numero + ' ' + f.proveedorNombre).toLowerCase());
+
+    return `<tr data-q="${q}" data-f="${fechaISO}" data-pagado="${pagado}">
       <td><b>${Helpers.esc(f.numero)}</b></td>
       <td>${Helpers.esc(f.proveedorNombre)}</td>
       <td>${Helpers.fmtDate(f.fecha)}</td>
@@ -109,21 +198,13 @@ const SuplidoresModule = {
   },
 
   formatPhone(input) {
-    // Eliminar cualquier caracter que no sea número
     let value = input.value.replace(/\D/g, '');
-    
-    // Limitar a 10 dígitos
-    if (value.length > 10) {
-      value = value.slice(0, 10);
-    }
-    
-    // Formatear como 829-222-2842
+    if (value.length > 10) value = value.slice(0, 10);
     if (value.length >= 4 && value.length <= 6) {
       value = value.slice(0, 3) + '-' + value.slice(3);
     } else if (value.length >= 7) {
       value = value.slice(0, 3) + '-' + value.slice(3, 6) + '-' + value.slice(6);
     }
-    
     input.value = value;
   },
 
@@ -131,20 +212,18 @@ const SuplidoresModule = {
     if (!AuthService.tiene('suplidores.guardar')) return Toast.show('No tienes permiso para crear o editar suplidores.', 'err');
     const nombre = document.getElementById('prNombre').value.trim();
     if (!nombre) return Toast.show('El nombre es obligatorio.', 'err');
-    
-    // Obtener teléfono y asegurar formato correcto
+
     let telefono = document.getElementById('prTel').value.trim();
-    // Si el teléfono tiene menos de 12 caracteres, formatearlo automáticamente
     if (telefono.length > 0 && telefono.length < 12) {
       telefono = this.formatPhoneString(telefono);
     }
-    
+
     const proveedores = DB.get('proveedores');
     proveedores.push({
       id: DB.nextSeq('proveedor'),
-      nombre: nombre.toUpperCase(), // Asegurar mayúsculas
+      nombre: nombre.toUpperCase(),
       telefono: telefono,
-      nota:     document.getElementById('prNota').value.trim()
+      nota: document.getElementById('prNota').value.trim()
     });
     DB.save('proveedores', proveedores);
     Modal.close();
@@ -153,7 +232,6 @@ const SuplidoresModule = {
     App.refresh();
   },
 
-  // Función auxiliar para formatear string de teléfono
   formatPhoneString(phone) {
     const digits = phone.replace(/\D/g, '');
     if (digits.length === 10) {
@@ -221,29 +299,26 @@ const SuplidoresModule = {
   // =====================================================================
   saveFactura(id) {
     if (!AuthService.tiene('suplidores.guardar')) return Toast.show('No tienes permiso para crear o editar facturas de suplidores.', 'err');
-    const proveedorId  = parseInt(document.getElementById('fsProveedor').value);
-    const proveedor    = DB.get('proveedores').find(p => p.id === proveedorId);
-    const concepto     = document.getElementById('fsConcepto').value.trim();
-    const monto        = parseFloat(document.getElementById('fsMonto').value) || 0;
-    const fecha        = document.getElementById('fsFecha').value || Helpers.todayISO();
-    const numero       = document.getElementById('fsNumero').value.trim();
+    const proveedorId = parseInt(document.getElementById('fsProveedor').value);
+    const proveedor   = DB.get('proveedores').find(p => p.id === proveedorId);
+    const concepto    = document.getElementById('fsConcepto').value.trim();
+    const monto       = parseFloat(document.getElementById('fsMonto').value) || 0;
+    const fecha       = document.getElementById('fsFecha').value || Helpers.todayISO();
+    const numero      = document.getElementById('fsNumero').value.trim();
 
-    if (!proveedor)  return Toast.show('Selecciona un proveedor.', 'err');
-    if (monto <= 0)  return Toast.show('Ingresa un monto válido.', 'err');
+    if (!proveedor) return Toast.show('Selecciona un proveedor.', 'err');
+    if (monto <= 0) return Toast.show('Ingresa un monto válido.', 'err');
 
     const facturas = DB.get('facturasSuplidores');
 
     if (id) {
-      // ===== EDITAR =====
       const f = facturas.find(x => x.id === id);
       if (!f) return Toast.show('Factura no encontrada.', 'err');
 
-      // Solo admin puede editar facturas pagadas
       if (f.estado === 'pagada' && !AuthService.tiene('suplidores.editarPagadas')) {
         return Toast.show('No tienes permiso para editar una factura ya pagada.', 'err');
       }
 
-      // Verificar duplicado por número+proveedor (excluyendo esta misma factura)
       if (numero) {
         const dup = facturas.find(x =>
           x.id !== id &&
@@ -268,23 +343,21 @@ const SuplidoresModule = {
       f.fecha           = Helpers.dateFromInput(fecha);
 
       if (esPagada) {
-        // Factura ya pagada: ajustar contabilidad si el monto cambió
         f.monto = monto;
-        f.saldo = 0; // sigue pagada
+        f.saldo = 0;
         if (monto !== montoAnterior) {
-          const diff = monto - montoAnterior; // positivo = más gasto, negativo = menos gasto
+          const diff = monto - montoAnterior;
           const contabilidad = DB.get('contabilidad');
           contabilidad.push({
-            id:      DB.nextSeq('contab'),
-            fecha:   new Date().toISOString(),
+            id: DB.nextSeq('contab'),
+            fecha: new Date().toISOString(),
             concepto: `Ajuste factura suplidor ${f.proveedorNombre} — ${f.numero} (${diff > 0 ? '+' : ''}${Helpers.fmt(diff)})`,
-            monto:   Math.abs(diff),
-            tipo:    diff > 0 ? 'egreso' : 'ingreso'
+            monto: Math.abs(diff),
+            tipo: diff > 0 ? 'egreso' : 'ingreso'
           });
           DB.save('contabilidad', contabilidad);
         }
       } else {
-        // Factura pendiente: recalcular saldo proporcional
         const pagado = f.monto - f.saldo;
         f.monto = monto;
         f.saldo = Math.max(0, monto - pagado);
@@ -294,10 +367,10 @@ const SuplidoresModule = {
       DB.save('facturasSuplidores', facturas);
 
       AuditoriasModule.registrar('Factura de suplidor editada', {
-        factura:      f.numero,
-        proveedor:    proveedor.nombre,
+        factura: f.numero,
+        proveedor: proveedor.nombre,
         montoAnterior,
-        montoNuevo:   monto,
+        montoNuevo: monto,
         concepto,
         esPagada
       }, 'suplidores');
@@ -306,12 +379,9 @@ const SuplidoresModule = {
       Toast.show(' Factura actualizada correctamente.');
 
     } else {
-      // ===== CREAR =====
-      const newId        = DB.nextSeq('compraSuplidor');
-      const numeroFact   = numero || ('SUP-' + String(newId).padStart(4, '0'));
+      const newId      = DB.nextSeq('compraSuplidor');
+      const numeroFact = numero || ('SUP-' + String(newId).padStart(4, '0'));
 
-      // Detección de duplicado por número DE FACTURA + proveedor + fecha
-      // (no por monto — dos facturas distintas pueden tener el mismo monto)
       if (numero) {
         const dup = facturas.find(x =>
           x.numero.toLowerCase() === numero.toLowerCase() &&
@@ -327,21 +397,21 @@ const SuplidoresModule = {
       }
 
       facturas.push({
-        id:             newId,
-        numero:         numeroFact,
-        proveedorId:    proveedor.id,
+        id: newId,
+        numero: numeroFact,
+        proveedorId: proveedor.id,
         proveedorNombre: proveedor.nombre,
         concepto,
         monto,
-        saldo:  monto,
-        fecha:  Helpers.dateFromInput(fecha),
+        saldo: monto,
+        fecha: Helpers.dateFromInput(fecha),
         estado: 'pendiente'
       });
 
       DB.save('facturasSuplidores', facturas);
 
       AuditoriasModule.registrar('Factura de suplidor creada', {
-        factura:   numeroFact,
+        factura: numeroFact,
         proveedor: proveedor.nombre,
         monto,
         concepto
@@ -355,7 +425,7 @@ const SuplidoresModule = {
   },
 
   // =====================================================================
-  // EDITAR FACTURA — abre el form (admin puede editar pagadas)
+  // EDITAR FACTURA
   // =====================================================================
   editarFactura(id) {
     const f = DB.get('facturasSuplidores').find(x => x.id === id);
@@ -367,7 +437,7 @@ const SuplidoresModule = {
   },
 
   // =====================================================================
-  // ELIMINAR FACTURA — admin puede eliminar incluso pagadas
+  // ELIMINAR FACTURA
   // =====================================================================
   eliminarFactura(id) {
     if (!AuthService.tiene('suplidores.eliminar')) return Toast.show('No tienes permiso para eliminar facturas de suplidores.', 'err');
@@ -387,17 +457,16 @@ const SuplidoresModule = {
       ' Eliminar factura de suplidor',
       `¿Estás seguro de que deseas eliminar la factura <b>${Helpers.esc(f.numero)}</b> de <b>${Helpers.esc(f.proveedorNombre)}</b> por <b>${Helpers.fmt(f.monto)}</b>?${aviso}<br><br>Esta acción no se puede deshacer.`,
       () => {
-        // Si ya estaba pagada, revertir el egreso en contabilidad
         if (esPagada) {
-          const montoPagado = f.monto - f.saldo; // lo que realmente se pagó
+          const montoPagado = f.monto - f.saldo;
           if (montoPagado > 0) {
             const contabilidad = DB.get('contabilidad');
             contabilidad.push({
-              id:       DB.nextSeq('contab'),
-              fecha:    new Date().toISOString(),
+              id: DB.nextSeq('contab'),
+              fecha: new Date().toISOString(),
               concepto: `Anulación — pago a suplidor ${f.proveedorNombre} — ${f.numero}`,
-              monto:    montoPagado,
-              tipo:     'ingreso'   // revierte el egreso anterior
+              monto: montoPagado,
+              tipo: 'ingreso'
             });
             DB.save('contabilidad', contabilidad);
           }
@@ -407,9 +476,9 @@ const SuplidoresModule = {
         DB.save('facturasSuplidores', restantes);
 
         AuditoriasModule.registrar('Factura de suplidor eliminada', {
-          factura:   f.numero,
+          factura: f.numero,
           proveedor: f.proveedorNombre,
-          monto:     f.monto,
+          monto: f.monto,
           esPagada
         }, 'suplidores');
 
@@ -421,7 +490,7 @@ const SuplidoresModule = {
   },
 
   // =====================================================================
-  // PAGAR FACTURA — abre modal de pago
+  // PAGAR FACTURA
   // =====================================================================
   pagarFactura(id) {
     if (!AuthService.tiene('suplidores.pagar')) return Toast.show('No tienes permiso para pagar facturas de suplidores.', 'err');
@@ -430,11 +499,9 @@ const SuplidoresModule = {
       if (!caja.abierta) return Toast.show('Debes tener tu caja abierta para registrar pagos a suplidores.', 'err');
     }
 
-    // Buscar por ID exacto (no por monto ni por proveedor)
     const f = DB.get('facturasSuplidores').find(x => x.id === id);
     if (!f) return Toast.show('Factura no encontrada.', 'err');
 
-    // Verificación por ID + número + estado — nunca por monto solo
     if (f.estado === 'pagada') {
       return Toast.show(
         `La factura ${f.numero} de ${f.proveedorNombre} (${Helpers.fmtDate(f.fecha)}) ya está completamente pagada.`,
@@ -497,12 +564,9 @@ const SuplidoresModule = {
   // =====================================================================
   confirmarPago(id) {
     const facturas = DB.get('facturasSuplidores');
-
-    // Búsqueda siempre por ID único — nunca puede confundirse con otra factura
     const f = facturas.find(x => x.id === id);
     if (!f) return Toast.show('Factura no encontrada.', 'err');
 
-    // Doble verificación: si ya está pagada (p.ej. otro dispositivo la pagó antes)
     if (f.estado === 'pagada') {
       Modal.close();
       return Toast.show(
@@ -511,14 +575,13 @@ const SuplidoresModule = {
       );
     }
 
-    let monto  = parseFloat(document.getElementById('psMonto').value) || 0;
+    let monto   = parseFloat(document.getElementById('psMonto').value) || 0;
     const metodo = document.getElementById('psMetodo').value;
     if (monto <= 0) return Toast.show('Ingresa un monto válido.', 'err');
-    if (monto > f.saldo) monto = f.saldo; // no pagar más de lo que se debe
+    if (monto > f.saldo) monto = f.saldo;
 
     const esAdmin = AuthService.isAdmin();
 
-    // Cajeros/vendedores: verificar saldo en caja si pagan en efectivo
     if (!esAdmin && metodo === 'efectivo') {
       const caja = CajaService.getEstado();
       if (!caja.abierta) return Toast.show('Debes tener tu caja abierta para pagar en efectivo.', 'err');
@@ -532,36 +595,33 @@ const SuplidoresModule = {
     if (f.saldo <= 0.001) { f.saldo = 0; f.estado = 'pagada'; }
     DB.save('facturasSuplidores', facturas);
 
-    // Registrar en historial de pagos con referencia completa
     const session = AuthService.session();
     const pagos   = DB.get('pagosSuplidores');
     pagos.push({
-      id:              DB.nextSeq('pagoSuplidor'),
-      facturaId:       f.id,           // ← ID único de la factura
-      facturaNumero:   f.numero,       // ← número/referencia de la factura
-      proveedorId:     f.proveedorId,
+      id: DB.nextSeq('pagoSuplidor'),
+      facturaId: f.id,
+      facturaNumero: f.numero,
+      proveedorId: f.proveedorId,
       proveedorNombre: f.proveedorNombre,
-      concepto:        f.concepto || '',
-      fechaFactura:    f.fecha,        // ← fecha de la factura original
+      concepto: f.concepto || '',
+      fechaFactura: f.fecha,
       monto,
       metodo,
-      fecha:    new Date().toISOString(),
-      usuario:  session ? session.username : 'sistema'
+      fecha: new Date().toISOString(),
+      usuario: session ? session.username : 'sistema'
     });
     DB.save('pagosSuplidores', pagos);
 
-    // Registrar egreso en contabilidad con referencia completa
     const contabilidad = DB.get('contabilidad');
     contabilidad.push({
-      id:       DB.nextSeq('contab'),
-      fecha:    new Date().toISOString(),
+      id: DB.nextSeq('contab'),
+      fecha: new Date().toISOString(),
       concepto: `Pago suplidor ${f.proveedorNombre} — Fact. ${f.numero} (${metodo})`,
       monto,
-      tipo:     'egreso'
+      tipo: 'egreso'
     });
     DB.save('contabilidad', contabilidad);
 
-    // Descontar de la caja si fue en efectivo (cajero/vendedor)
     if (!esAdmin && metodo === 'efectivo') {
       CajaService.descontarEfectivo(monto);
     }
@@ -569,13 +629,13 @@ const SuplidoresModule = {
     Modal.close();
 
     AuditoriasModule.registrar('Pago a suplidor', {
-      facturaId:    f.id,
-      factura:      f.numero,
-      proveedor:    f.proveedorNombre,
+      facturaId: f.id,
+      factura: f.numero,
+      proveedor: f.proveedorNombre,
       monto,
       metodo,
       saldoAnterior,
-      saldoActual:  f.saldo
+      saldoActual: f.saldo
     }, 'suplidores');
 
     Toast.show(` Pago registrado — ${f.estado === 'pagada' ? 'Factura completamente pagada.' : `Saldo restante: ${Helpers.fmt(f.saldo)}`}`);
@@ -584,4 +644,4 @@ const SuplidoresModule = {
 };
 
 window.SuplidoresModule = SuplidoresModule;
-console.log(' SuplidoresModule v2 cargado correctamente');
+console.log(' SuplidoresModule v4 cargado correctamente (KPI pagado del día + filtro)');

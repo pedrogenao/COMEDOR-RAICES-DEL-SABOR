@@ -2,6 +2,8 @@
    MÓDULO: HISTORIAL - Historial de ventas
    FIX 1: Cajero/Vendedor solo ven sus propias facturas
    FIX 2: Los botones Editar/Imprimir siempre apuntan a la factura correcta
+   MEJORA: Filtro por UNA sola fecha (por defecto: hoy), sin rango
+   MEJORA: Total $ que se recalcula con el filtro (día o todas)
    ===================================================================== */
 
 const HistorialModule = {
@@ -17,7 +19,6 @@ const HistorialModule = {
     const esAdmin = AuthService.tiene('ventas.verTodas');
     const session = AuthService.session();
 
-    // Con el permiso «Ver ventas de todos los usuarios» se ven TODAS; sin él, solo las propias.
     let facturas = [...DB.get('facturas')]
       .sort((a, b) => new Date(b.fecha) - new Date(a.fecha));
 
@@ -26,9 +27,27 @@ const HistorialModule = {
     }
 
     const hoy = HistorialModule._localISO();
-    const rango = DateFilter._state.hist || { desde: hoy, hasta: hoy };
+
+    let filtro = DateFilter._state.hist || { fecha: hoy };
+    if (filtro.desde !== undefined || filtro.hasta !== undefined) {
+      filtro = { fecha: hoy };
+      DateFilter._state.hist = filtro;
+    }
 
     return `
+    <div class="kpis">
+      <div class="kpi ok">
+        <div class="label" id="histTotalLabel">Total del día</div>
+        <div class="value" id="histTotalValue">${Helpers.fmt(0)}</div>
+        <div class="sub" id="histTotalSub"></div>
+      </div>
+      <div class="kpi teal">
+        <div class="label">Facturas</div>
+        <div class="value" id="histCount">0</div>
+        <div class="sub" id="histCountSub"></div>
+      </div>
+    </div>
+
     <div class="panel">
       <div class="panel-head">
         <div>
@@ -36,10 +55,8 @@ const HistorialModule = {
           <div class="desc" id="histDesc">${facturas.length} factura(s)${esAdmin ? '' : ' tuyas'}</div>
         </div>
         <div class="toolbar">
-          <label style="font-size:12px;color:var(--muted);font-weight:600">Desde</label>
-          <input type="date" id="histDesde" class="select-sm" value="${rango.desde}" max="${hoy}" onchange="HistorialModule.filterHist()">
-          <label style="font-size:12px;color:var(--muted);font-weight:600">Hasta</label>
-          <input type="date" id="histHasta" class="select-sm" value="${rango.hasta}" max="${hoy}" onchange="HistorialModule.filterHist()">
+          <label style="font-size:12px;color:var(--muted);font-weight:600">Fecha</label>
+          <input type="date" id="histFecha" class="select-sm" value="${filtro.fecha || hoy}" max="${hoy}" onchange="HistorialModule.filterHist()">
           <button class="btn btn-outline btn-sm" onclick="HistorialModule.setRango('hoy')">Hoy</button>
           <button class="btn btn-outline btn-sm" onclick="HistorialModule.setRango('todas')">Todas</button>
           <div class="search-box">
@@ -64,7 +81,7 @@ const HistorialModule = {
             ${facturas.length
               ? facturas.map(f => HistorialModule._rowFactura(f)).join('')
               : Helpers.emptyRow('Sin ventas', '')}
-            <tr id="histVacio" style="display:none"><td colspan="7" style="text-align:center;padding:28px;color:var(--muted)">No hay ventas en el rango de fechas seleccionado.</td></tr>
+            <tr id="histVacio" style="display:none"><td colspan="7" style="text-align:center;padding:28px;color:var(--muted)">No hay ventas en la fecha seleccionada.</td></tr>
           </tbody>
         </table>
       </div>
@@ -76,16 +93,15 @@ const HistorialModule = {
     return Helpers.isToday(f.fecha);
   },
 
-  /* ⭐ ROW: todos los botones usan el ID exacto de la factura del loop ⭐ */
+  /* ⭐ ROW: guarda el monto en data-monto para poder sumarlo con el filtro */
   _rowFactura(f) {
-    const puede   = HistorialModule._puedeGestionar(f);
     const esAdmin = AuthService.tiene('facturas.borrar');
-    // Guardar id en variable local para evitar closures incorrectas
     const fid = f.id;
+    const fechaISO = HistorialModule._localISO(new Date(f.fecha));
 
     if (f.anulada) {
       return `
-        <tr data-q="${Helpers.esc((f.numero + ' ' + f.clienteNombre).toLowerCase())}" data-f="${HistorialModule._localISO(new Date(f.fecha))}" style="opacity:0.5;text-decoration:line-through">
+        <tr data-q="${Helpers.esc((f.numero + ' ' + f.clienteNombre).toLowerCase())}" data-f="${fechaISO}" data-monto="0" data-anulada="1" style="opacity:0.5;text-decoration:line-through">
           <td><b>${f.numero}</b></td>
           <td>${Helpers.esc(f.clienteNombre)}</td>
           <td>${Helpers.fmtDateTime(f.fecha)}</td>
@@ -103,7 +119,7 @@ const HistorialModule = {
     }
 
     return `
-      <tr data-q="${Helpers.esc((f.numero + ' ' + f.clienteNombre).toLowerCase())}" data-f="${HistorialModule._localISO(new Date(f.fecha))}">
+      <tr data-q="${Helpers.esc((f.numero + ' ' + f.clienteNombre).toLowerCase())}" data-f="${fechaISO}" data-monto="${Number(f.total) || 0}">
         <td><b>${f.numero}</b></td>
         <td>${Helpers.esc(f.clienteNombre)}</td>
         <td>${Helpers.fmtDateTime(f.fecha)}</td>
@@ -119,10 +135,7 @@ const HistorialModule = {
       </tr>`;
   },
 
-  /* ⭐ Navegar a facturaDetail siempre limpiando el estado de edición ⭐ */
   _irDetalle(facturaId) {
-    // Resetear modo edición antes de navegar, para que siempre cargue
-    // la factura correcta sin arrastrar estado de una sesión anterior.
     if (typeof FacturaDetailModule !== 'undefined') {
       FacturaDetailModule._modoEdicion    = false;
       FacturaDetailModule._facturaOriginal = null;
@@ -130,40 +143,64 @@ const HistorialModule = {
     Router.go('facturaDetail', facturaId);
   },
 
-  /* ⭐ Imprimir siempre la factura exacta del botón pulsado ⭐ */
   _imprimirFactura(facturaId) {
-    // Print.factura es async: busca en memoria → Supabase → snapshot
     Print.factura(facturaId);
   },
 
   setRango(tipo) {
-    const d = document.getElementById('histDesde');
-    const h = document.getElementById('histHasta');
-    if (!d || !h) return;
+    const input = document.getElementById('histFecha');
+    if (!input) return;
     if (tipo === 'hoy') {
-      d.value = h.value = HistorialModule._localISO();
+      input.value = HistorialModule._localISO();
     } else {
-      d.value = '';
-      h.value = '';
+      input.value = '';
     }
     HistorialModule.filterHist();
   },
 
   filterHist() {
     const q = (document.getElementById('histSearch').value || '').toLowerCase();
-    let desde = document.getElementById('histDesde').value;
-    let hasta = document.getElementById('histHasta').value;
-    DateFilter._state.hist = { desde, hasta };
-    if (desde && hasta && desde > hasta) { const t = desde; desde = hasta; hasta = t; }
+    const fecha = document.getElementById('histFecha').value; // '' = todas
+
+    DateFilter._state.hist = { fecha };
+
     let visibles = 0;
+    let totalMonto = 0;
+
     document.querySelectorAll('#histTable tbody tr[data-q]').forEach(tr => {
       const f = tr.dataset.f || '';
-      const ok = tr.dataset.q.includes(q) && (!desde || f >= desde) && (!hasta || f <= hasta);
-      tr.style.display = ok ? '' : 'none';
-      if (ok) visibles++;
+      const monto = parseFloat(tr.dataset.monto) || 0;
+      const okFecha = !fecha || f === fecha;
+      const okTexto = tr.dataset.q.includes(q);
+      const ver = okFecha && okTexto;
+      tr.style.display = ver ? '' : 'none';
+      if (ver) {
+        visibles++;
+        // Solo sumar montos de facturas NO anuladas
+        if (!tr.dataset.anulada) totalMonto += monto;
+      }
     });
+
+    // Actualizar totales en los KPIs
+    const totalEl   = document.getElementById('histTotalValue');
+    const totalLbl  = document.getElementById('histTotalLabel');
+    const totalSub  = document.getElementById('histTotalSub');
+    const countEl   = document.getElementById('histCount');
+    const countSub  = document.getElementById('histCountSub');
+
+    if (totalEl) totalEl.textContent = Helpers.fmt(totalMonto);
+    if (totalLbl) totalLbl.textContent = fecha ? 'Total del día' : 'Total (todas)';
+    if (totalSub) totalSub.textContent = fecha
+      ? Helpers.fmtDate(fecha)
+      : 'Todas las fechas';
+    if (countEl) countEl.textContent = String(visibles);
+    if (countSub) countSub.textContent = fecha
+      ? 'Facturas del día'
+      : 'Facturas en total';
+
     const vacio = document.getElementById('histVacio');
     if (vacio) vacio.style.display = visibles ? 'none' : '';
+
     const desc = document.getElementById('histDesc');
     if (desc) desc.textContent = `${visibles} factura(s)${AuthService.tiene('ventas.verTodas') ? '' : ' tuyas'}`;
   }

@@ -1,19 +1,152 @@
 /* =====================================================================
    MÓDULO: CREDITOS - Gestión de créditos
    VERSIÓN MEJORADA - Requiere caja abierta para registrar abonos
+   MEJORA: Filtro por UNA sola fecha (por defecto: hoy), sin rango
+   MEJORA: KPI "Total pagado" + filtro por cliente
    ===================================================================== */
 
 const CreditosModule = {
+  // Fecha local (YYYY-MM-DD) para no desfasar el día por zona horaria
+  _localISO(d) {
+    d = d || new Date();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${d.getFullYear()}-${m}-${day}`;
+  },
+
+  // Filtro de una sola fecha (por defecto hoy). '' = todas.
+  _filtroFecha() {
+    if (!DateFilter) return { fecha: this._localISO(), cliente: 'todos' };
+    if (!DateFilter._state) DateFilter._state = {};
+    let f = DateFilter._state.cre || { fecha: this._localISO(), cliente: 'todos' };
+    // Migrar formato viejo { desde, hasta } → { fecha, cliente }
+    if (f.desde !== undefined || f.hasta !== undefined) {
+      f = { fecha: this._localISO(), cliente: 'todos' };
+      DateFilter._state.cre = f;
+    }
+    if (f.fecha === undefined) f.fecha = this._localISO();
+    if (f.cliente === undefined) f.cliente = 'todos';
+    DateFilter._state.cre = f;
+    return f;
+  },
+
   render() {
     const list = [...DB.get('creditos')].sort((a, b) => new Date(b.fecha) - new Date(a.fecha));
-    const pend = list.filter(c => c.estado !== 'pagado').reduce((a, c) => a + c.saldo, 0);
+
+    // Totales (siempre sobre TODOS los créditos, sin importar el filtro)
+    const pendiente = list.filter(c => c.estado !== 'pagado').reduce((a, c) => a + c.saldo, 0);
+    const pagado    = list.filter(c => c.estado === 'pagado').reduce((a, c) => a + c.monto, 0);
+
+    // Lista única de clientes con créditos (para el select)
+    const clientesUnicos = [...new Set(list.map(c => c.clienteNombre))].sort();
+
+    const hoy = this._localISO();
+    const filtro = this._filtroFecha();
+
     return `
-    <div class="kpis"><div class="kpi warn"><div class="label">Saldo total pendiente</div><div class="value">${Helpers.fmt(pend)}</div></div></div>
-    <div class="panel"><div class="panel-head"><div><h3>Créditos a clientes</h3><div class="desc" id="creDesc"></div></div><div class="toolbar">${DateFilter.toolbar('cre', true)}</div></div>
-    <div class="panel-body flush table-wrap"><table id="creTable"><thead><tr><th>Factura</th><th>Cliente</th><th>Fecha</th><th>Monto</th><th>Saldo</th><th>Estado</th><th>Acciones</th></tr></thead>
-    <tbody>${list.length ? list.map(c => `<tr ${DateFilter.attrs(c.fecha, c.monto, c.estado !== 'pagado')}><td><b>${c.facturaNumero}</b></td><td>${Helpers.esc(c.clienteNombre)}</td><td>${Helpers.fmtDateTime(c.fecha)}</td>
-      <td>${Helpers.fmt(c.monto)}</td><td>${Helpers.fmt(c.saldo)}</td><td>${Helpers.estadoBadge(c.estado)}</td>
-      <td>${c.estado !== 'pagado' ? `<button class="btn btn-ok btn-sm" onclick="CreditosModule.abonarCredito(${c.id})">+ Abonar</button>` : '—'}</td></tr>`).join('') : ''}${DateFilter.vacioRow('cre', 7, 'No hay créditos en el rango de fechas seleccionado.')}</tbody></table></div></div>`;
+    <div class="kpis">
+      <div class="kpi warn"><div class="label">Saldo pendiente</div><div class="value">${Helpers.fmt(pendiente)}</div></div>
+      <div class="kpi ok"><div class="label">Total pagado</div><div class="value">${Helpers.fmt(pagado)}</div></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <div>
+          <h3>Créditos a clientes</h3>
+          <div class="desc" id="creDesc"></div>
+        </div>
+        <div class="toolbar">
+          <label style="font-size:12px;color:var(--muted);font-weight:600">Fecha</label>
+          <input type="date" id="creFecha" class="select-sm" value="${filtro.fecha || hoy}" max="${hoy}" onchange="CreditosModule.filterCred()">
+          <label style="font-size:12px;color:var(--muted);font-weight:600">Cliente</label>
+          <select id="creCliente" class="select-sm" onchange="CreditosModule.filterCred()" style="max-width:200px">
+            <option value="todos" ${filtro.cliente === 'todos' ? 'selected' : ''}>Todos</option>
+            ${clientesUnicos.map(cn => `<option value="${Helpers.esc(cn)}" ${filtro.cliente === cn ? 'selected' : ''}>${Helpers.esc(cn)}</option>`).join('')}
+          </select>
+          <button class="btn btn-outline btn-sm" onclick="CreditosModule.setRango('hoy')">Hoy</button>
+          <button class="btn btn-outline btn-sm" onclick="CreditosModule.setRango('todas')">Todas</button>
+        </div>
+      </div>
+      <div class="panel-body flush table-wrap">
+        <table id="creTable">
+          <thead>
+            <tr>
+              <th>Factura</th>
+              <th>Cliente</th>
+              <th>Fecha</th>
+              <th>Monto</th>
+              <th>Saldo</th>
+              <th>Estado</th>
+              <th>Acciones</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${list.length ? list.map(c => this._rowCredito(c)).join('') : ''}
+            <tr id="creVacio" style="display:none">
+              <td colspan="7" style="text-align:center;padding:28px;color:var(--muted)">
+                No hay créditos con esos filtros.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>`;
+  },
+
+  _rowCredito(c) {
+    const f = this._localISO(new Date(c.fecha));
+    const q = Helpers.esc((c.facturaNumero + ' ' + c.clienteNombre).toLowerCase());
+    const clienteEsc = Helpers.esc((c.clienteNombre || '').toLowerCase());
+    return `<tr data-q="${q}" data-f="${f}" data-cliente="${clienteEsc}">
+      <td><b>${c.facturaNumero}</b></td>
+      <td>${Helpers.esc(c.clienteNombre)}</td>
+      <td>${Helpers.fmtDateTime(c.fecha)}</td>
+      <td>${Helpers.fmt(c.monto)}</td>
+      <td>${Helpers.fmt(c.saldo)}</td>
+      <td>${Helpers.estadoBadge(c.estado)}</td>
+      <td>${c.estado !== 'pagado'
+        ? `<button class="btn btn-ok btn-sm" onclick="CreditosModule.abonarCredito(${c.id})">+ Abonar</button>`
+        : '—'}</td>
+    </tr>`;
+  },
+
+  setRango(tipo) {
+    const input = document.getElementById('creFecha');
+    if (!input) return;
+    input.value = tipo === 'hoy' ? this._localISO() : '';
+    this.filterCred();
+  },
+
+  filterCred() {
+    const fecha = document.getElementById('creFecha')?.value || '';
+    const cliente = document.getElementById('creCliente')?.value || 'todos';
+
+    if (DateFilter && DateFilter._state) {
+      DateFilter._state.cre = { fecha, cliente };
+    }
+
+    let visibles = 0;
+    document.querySelectorAll('#creTable tbody tr[data-q]').forEach(tr => {
+      const f = tr.dataset.f || '';
+      const c = (tr.dataset.cliente || '').toLowerCase();
+      const okFecha = !fecha || f === fecha;
+      const okCliente = cliente === 'todos' || c === cliente.toLowerCase();
+      const ver = okFecha && okCliente;
+      tr.style.display = ver ? '' : 'none';
+      if (ver) visibles++;
+    });
+
+    const vacio = document.getElementById('creVacio');
+    if (vacio) vacio.style.display = visibles ? 'none' : '';
+
+    const desc = document.getElementById('creDesc');
+    if (desc) {
+      const txtFecha = fecha ? Helpers.fmtDate(fecha) : 'todas las fechas';
+      const txtCliente = cliente !== 'todos' ? ` · ${cliente}` : '';
+      desc.textContent = visibles
+        ? `${visibles} crédito(s) en ${txtFecha}${txtCliente}`
+        : `Sin créditos en ${txtFecha}${txtCliente}`;
+    }
   },
 
   // =====================================================================
@@ -40,12 +173,11 @@ const CreditosModule = {
   },
 
   abonarCredito(id) {
-    // ⭐ VERIFICAR QUE LA CAJA ESTÉ ABIERTA
     if (!this.verificarCaja()) return;
 
     const c = DB.get('creditos').find(x => x.id === id);
     if (!c) return Toast.show('Crédito no encontrado.', 'err');
-    
+
     Modal.open(`<div class="modal-head"><h3> Abonar a ${c.facturaNumero}</h3><button class="modal-close" onclick="Modal.close()">✕</button></div>
     <div class="modal-body">
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px;background:var(--bg);padding:12px;border-radius:8px">
@@ -70,7 +202,6 @@ const CreditosModule = {
 
   saveAbono(id) {
     if (!AuthService.tiene('creditos.abonar')) return Toast.show('No tienes permiso para registrar abonos.', 'err');
-    //  VERIFICAR QUE LA CAJA ESTÉ ABIERTA
     if (!this.verificarCaja()) return;
 
     const creditos = DB.get('creditos');
@@ -84,7 +215,6 @@ const CreditosModule = {
     const metodo = document.getElementById('abMetodo')?.value || 'efectivo';
     const session = AuthService.session();
 
-    // Registrar el abono
     c.saldo -= monto;
     if (c.saldo <= 0.001) { c.saldo = 0; c.estado = 'pagado'; }
 
@@ -112,7 +242,6 @@ const CreditosModule = {
     if (f && c.saldo === 0) f.estado = 'pagada';
     DB.save('facturas', facturas);
 
-    // Registrar en contabilidad (ingreso)
     const contabilidad = DB.get('contabilidad');
     contabilidad.push({
       id: DB.nextSeq('contab'),
@@ -125,19 +254,16 @@ const CreditosModule = {
     });
     DB.save('contabilidad', contabilidad);
 
-    //  Solo el abono en efectivo entra físicamente a la caja. Si el cliente
-    //  abonó con tarjeta o transferencia, ese dinero no pasa por la gaveta.
     if (metodo === 'efectivo') {
       CajaService.agregarAbono(monto);
     }
 
     DB.save('creditos', creditos);
-    // DB.saveAll() eliminado — el debounce de 3s agrupa las escrituras
     Modal.close();
     Toast.show(` Abono de ${Helpers.fmt(monto)} registrado correctamente.`);
     App.refresh();
     App.updateCajaStatus();
-    // En saveAbono() - después de guardar el abono
+
     AuditoriasModule.registrar('Abono registrado', {
       factura: c.facturaNumero,
       cliente: c.clienteNombre,
@@ -146,22 +272,16 @@ const CreditosModule = {
     }, 'creditos');
   },
 
-  // =====================================================================
-  // MÉTODO PARA REGISTRAR ABONO RÁPIDO DESDE FACTURA
-  // =====================================================================
   abonarDesdeFactura(facturaId) {
     if (!this.verificarCaja()) return;
 
     const creditos = DB.get('creditos');
     const c = creditos.find(x => x.facturaId === facturaId && x.estado !== 'pagado');
     if (!c) return Toast.show('No hay crédito pendiente para esta factura.', 'err');
-    
+
     this.abonarCredito(c.id);
   },
 
-  // =====================================================================
-  // VER HISTORIAL DE ABONOS DE UN CRÉDITO
-  // =====================================================================
   verHistorial(id) {
     const abonos = DB.get('abonos').filter(a => a.creditoId === id);
     const c = DB.get('creditos').find(x => x.id === id);

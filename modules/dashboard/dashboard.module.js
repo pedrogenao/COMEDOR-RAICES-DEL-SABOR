@@ -3,6 +3,7 @@
    - Filtro de ventas por fecha (por defecto: hoy)
    - Admin: todas las ventas del día
    - Cajero / Vendedor / Inventario: solo las suyas
+   MEJORA: Se quitó el KPI "ROI promedio" (no se usaba)
    ===================================================================== */
 
 const DashboardModule = {
@@ -57,11 +58,6 @@ const DashboardModule = {
       // Lista de ventas del día seleccionado (ordenadas, más recientes primero)
       const listaDia = [...ventasDia].sort((a, b) => new Date(b.fecha) - new Date(a.fecha));
 
-      let roiData = DB.get('roi') || [];
-      if (!Array.isArray(roiData)) roiData = [];
-      const totalRoi = roiData.reduce((a, r) => a + (Number(r.roi) || 0), 0);
-      const avgRoi = roiData.length ? totalRoi / roiData.length : 0;
-
       const labelDia = esHoy ? 'hoy' : Helpers.fmtDate(fecha + 'T12:00:00');
       const tituloVentas = esAdmin
         ? `Ventas del ${labelDia} (todos)`
@@ -83,11 +79,6 @@ const DashboardModule = {
         <div class="label">Créditos pendientes</div>
         <div class="value">${Helpers.fmt(totalCredito)}</div>
         <div class="sub">${creditosPend.length} cliente(s)</div>
-      </div>
-      <div class="kpi navy">
-        <div class="label">ROI promedio</div>
-        <div class="value">${avgRoi ? avgRoi.toFixed(1) + '%' : '—'}</div>
-        <div class="sub">${roiData.length} cálculo(s)</div>
       </div>
     </div>
     <div class="panel">
