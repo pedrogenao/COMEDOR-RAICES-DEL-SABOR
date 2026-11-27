@@ -1,6 +1,6 @@
 /* =====================================================================
-   MÓDULO: CAJA - Templates HTML (MEJORADO)
-   Cuadre de caja con selector de RANGO DE FECHAS (calendario)
+   MÓDULO: CAJA - Templates HTML (MEJORADO v2)
+   Cuadre con pestañas: Productos / Ventas / Cierres
    ===================================================================== */
 
 const CajaTemplates = {
@@ -15,12 +15,14 @@ const CajaTemplates = {
         .filter(([u, d]) => d.role !== ROLES.ADMIN)
         .map(([u, d]) => ({ username: u, name: d.name, role: d.role }));
 
-      // Fechas por defecto: últimos 7 días
       const hoy = new Date();
       const fechaFin = hoy.toISOString().slice(0, 10);
       const fechaInicio = new Date(hoy);
       fechaInicio.setDate(fechaInicio.getDate() - 6);
       const fechaInicioStr = fechaInicio.toISOString().slice(0, 10);
+
+      const modoInicial = 'productos-fecha';
+      CajaModule._cuadreModo = modoInicial;
 
       return `
       <div class="panel" style="margin-bottom:14px">
@@ -52,15 +54,14 @@ const CajaTemplates = {
           </div>
         </div>
       </div>
-      <div id="cuadreResultados">${CajaTemplates.cuadreResultadosAdmin('todos', fechaInicioStr, fechaFin)}</div>`;
+      <div id="cuadreResultados">${CajaTemplates.cuadreResultadosAdmin('todos', fechaInicioStr, fechaFin, modoInicial)}</div>`;
     }
 
-    // Cajero / vendedor: siempre ve sus propias ventas del día actual
     return CajaTemplates.cuadreResultadosUsuario();
   },
 
   // =====================================================================
-  // RESETEAR FECHAS (últimos 7 días)
+  // RESETEAR FECHAS
   // =====================================================================
   _resetFechas() {
     const hoy = new Date();
@@ -68,20 +69,19 @@ const CajaTemplates = {
     const fechaInicio = new Date(hoy);
     fechaInicio.setDate(fechaInicio.getDate() - 6);
     const fechaInicioStr = fechaInicio.toISOString().slice(0, 10);
-    
+
     const desde = document.getElementById('cuadreFechaDesde');
     const hasta = document.getElementById('cuadreFechaHasta');
     if (desde) desde.value = fechaInicioStr;
     if (hasta) hasta.value = fechaFin;
-    
+
     CajaModule.refrescarCuadre();
   },
 
   // =====================================================================
-  // VISTA ADMIN (filtrable por rango de fechas)
+  // VISTA ADMIN CON PESTAÑAS
   // =====================================================================
-  cuadreResultadosAdmin(empleadoFiltro, desdeISO, hastaISO) {
-    // Si no se pasan fechas, usar las del DOM o por defecto últimos 7 días
+  cuadreResultadosAdmin(empleadoFiltro, desdeISO, hastaISO, modo, productoFiltro) {
     if (!desdeISO || !hastaISO) {
       const desdeInput = document.getElementById('cuadreFechaDesde');
       const hastaInput = document.getElementById('cuadreFechaHasta');
@@ -97,6 +97,8 @@ const CajaTemplates = {
         desdeISO = inicio.toISOString().slice(0, 10);
       }
     }
+    modo = modo || CajaModule._cuadreModo || 'productos-fecha';
+    productoFiltro = productoFiltro || 'todos';
 
     const enRango = (iso) => {
       if (!iso) return false;
@@ -107,122 +109,447 @@ const CajaTemplates = {
 
     const facturas = DB.get('facturas');
     const ventas = facturas.filter(f => enRango(f.fecha) && f.estado === 'pagada' && !f.anulada && porEmpleado(f.usuario));
-    const totalVentas = ventas.reduce((a, f) => a + f.total, 0);
     const creditos = facturas.filter(f => enRango(f.fecha) && f.metodo === 'credito' && !f.anulada && porEmpleado(f.usuario));
-    const totalCreditos = creditos.reduce((a, f) => a + f.total, 0);
     const abonos = (DB.get('abonos') || []).filter(a => enRango(a.fecha) && porEmpleado(a.usuario));
-    const totalAbonos = abonos.reduce((a, x) => a + x.monto, 0);
     const cierres = (DB.get('cierres') || []).filter(c => enRango(c.fecha) && porEmpleado(c.usuarioUsername));
 
-    // Detalle de productos vendidos
-    const detalleProductos = this._getDetalleProductos(ventas, empleadoFiltro);
-
-    // Formatear fechas para mostrar
     const fmtFecha = (iso) => {
       if (!iso) return '—';
       const d = new Date(iso + 'T00:00:00');
       return d.toLocaleDateString('es-DO', { day: '2-digit', month: 'short', year: 'numeric' });
     };
 
+    let contenido = '';
+    if (modo.startsWith('productos')) {
+      contenido = this._renderProductos(ventas, modo, productoFiltro);
+    } else if (modo.startsWith('ventas')) {
+      contenido = this._renderVentas(ventas, creditos, modo);
+    } else if (modo.startsWith('cierres')) {
+      contenido = this._renderCierres(cierres, modo);
+    }
+
     return `
-    <div style="background:var(--bg);padding:10px 16px;border-radius:8px;margin-bottom:16px;font-size:13px;color:var(--muted)">
+    <div style="background:var(--bg);padding:10px 16px;border-radius:8px;margin-bottom:14px;font-size:13px;color:var(--muted)">
        Período: <b>${fmtFecha(desdeISO)}</b> al <b>${fmtFecha(hastaISO)}</b>
-      ${empleadoFiltro !== 'todos' ? ` ·  ${empleadoFiltro}` : ' ·  Todos los empleados'}
+      ${empleadoFiltro !== 'todos' ? ` ·  ${Helpers.esc(empleadoFiltro)}` : ' ·  Todos los empleados'}
     </div>
 
-    <div class="kpis">
-      <div class="kpi teal"><div class="label"> Ventas</div><div class="value">${Helpers.fmt(totalVentas)}</div></div>
-      <div class="kpi ok"><div class="label"> Abonos/pagos de crédito</div><div class="value">${Helpers.fmt(totalAbonos)}</div></div>
-      <div class="kpi warn"><div class="label"> Ventas a crédito (no cobradas)</div><div class="value">${Helpers.fmt(totalCreditos)}</div></div>
-      <div class="kpi navy"><div class="label"> Total dinero recibido</div><div class="value">${Helpers.fmt(totalVentas + totalAbonos)}</div></div>
+    <div class="cuadre-tabs">
+      <button class="cuadre-tab ${modo.startsWith('productos') ? 'active' : ''}" data-modo="productos-fecha" onclick="CajaModule.refrescarCuadre('productos-fecha')">📦 Productos vendidos</button>
+      <button class="cuadre-tab ${modo.startsWith('ventas') ? 'active' : ''}" data-modo="ventas-fecha" onclick="CajaModule.refrescarCuadre('ventas-fecha')">🧾 Detalle de ventas</button>
+      <button class="cuadre-tab ${modo.startsWith('cierres') ? 'active' : ''}" data-modo="cierres-fecha" onclick="CajaModule.refrescarCuadre('cierres-fecha')">💰 Cierres de caja</button>
     </div>
 
-    <!-- DETALLE DE PRODUCTOS VENDIDOS -->
-    <div class="panel">
-      <div class="panel-head">
-        <div>
-          <h3> Productos vendidos</h3>
-          <div class="desc">${ventas.length} factura(s) · ${detalleProductos.totalItems} producto(s) vendidos</div>
+    ${modo.startsWith('productos') ? `
+      <div class="cuadre-tabs" style="background:transparent;padding:0;border:none;margin-bottom:14px">
+        <button class="cuadre-tab ${modo === 'productos-fecha' ? 'active' : ''}" data-modo="productos-fecha" onclick="CajaModule.refrescarCuadre('productos-fecha')">Por fecha</button>
+        <button class="cuadre-tab ${modo === 'productos-producto' ? 'active' : ''}" data-modo="productos-producto" onclick="CajaModule.refrescarCuadre('productos-producto')">Por producto</button>
+        <button class="cuadre-tab ${modo === 'productos-top' ? 'active' : ''}" data-modo="productos-top" onclick="CajaModule.refrescarCuadre('productos-top')">🏆 TOP</button>
+      </div>` : ''}
+    ${modo.startsWith('ventas') ? `
+      <div class="cuadre-tabs" style="background:transparent;padding:0;border:none;margin-bottom:14px">
+        <button class="cuadre-tab ${modo === 'ventas-fecha' ? 'active' : ''}" data-modo="ventas-fecha" onclick="CajaModule.refrescarCuadre('ventas-fecha')">Por fecha</button>
+        <button class="cuadre-tab ${modo === 'ventas-usuario' ? 'active' : ''}" data-modo="ventas-usuario" onclick="CajaModule.refrescarCuadre('ventas-usuario')">Por usuario</button>
+        <button class="cuadre-tab ${modo === 'ventas-top' ? 'active' : ''}" data-modo="ventas-top" onclick="CajaModule.refrescarCuadre('ventas-top')">🏆 Usuario TOP</button>
+      </div>` : ''}
+    ${modo.startsWith('cierres') ? `
+      <div class="cuadre-tabs" style="background:transparent;padding:0;border:none;margin-bottom:14px">
+        <button class="cuadre-tab ${modo === 'cierres-fecha' ? 'active' : ''}" data-modo="cierres-fecha" onclick="CajaModule.refrescarCuadre('cierres-fecha')">Por fecha</button>
+        <button class="cuadre-tab ${modo === 'cierres-usuario' ? 'active' : ''}" data-modo="cierres-usuario" onclick="CajaModule.refrescarCuadre('cierres-usuario')">Por usuario</button>
+        <button class="cuadre-tab ${modo === 'cierres-promedio' ? 'active' : ''}" data-modo="cierres-promedio" onclick="CajaModule.refrescarCuadre('cierres-promedio')"> Hora promedio</button>
+      </div>` : ''}
+
+    ${contenido}`;
+  },
+
+  // =====================================================================
+  // PRODUCTOS VENDIDOS
+  // =====================================================================
+  _renderProductos(ventas, modo, productoFiltro) {
+    const detalle = this._getDetalleProductos(ventas);
+    const totalVendido = ventas.reduce((a, f) => a + f.total, 0);
+    const top = detalle.items[0];
+
+    const kpis = `
+      <div class="cuadre-kpis">
+        <div class="cuadre-kpi">
+          <div class="ck-label">Total facturado</div>
+          <div class="ck-value">${Helpers.fmt(totalVendido)}</div>
+          <div class="ck-sub">${ventas.length} factura(s)</div>
         </div>
-      </div>
-      <div class="panel-body flush table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Producto</th>
-              <th style="text-align:center">Cantidad</th>
-              <th style="text-align:center">Precio</th>
-              <th style="text-align:right">Subtotal</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${detalleProductos.items.length ? detalleProductos.items.map(item => `
-              <tr>
-                <td><b>${Helpers.esc(item.nombre)}</b></td>
-                <td style="text-align:center"><span class="badge teal">${item.cantidad}</span></td>
-                <td style="text-align:center">${Helpers.fmt(item.precio)}</td>
-                <td style="text-align:right">${Helpers.fmt(item.total)}</td>
-              </tr>
-            `).join('') : Helpers.emptyRow('No hay productos vendidos en este período', '')}
-          </tbody>
-          <tfoot>
-            <tr>
-              <td colspan="3" style="text-align:right;font-weight:700;border-top:2px solid var(--line)">TOTAL PRODUCTOS</td>
-              <td style="text-align:right;font-weight:700;border-top:2px solid var(--line)">${detalleProductos.totalItems}</td>
-            </tr>
-          </tfoot>
-        </table>
-      </div>
-    </div>
+        <div class="cuadre-kpi">
+          <div class="ck-label">Productos vendidos</div>
+          <div class="ck-value">${detalle.totalItems}</div>
+          <div class="ck-sub">unidades totales</div>
+        </div>
+        ${top ? `
+          <div class="cuadre-kpi is-top">
+            <div class="ck-label">🏆 Producto TOP</div>
+            <div class="ck-value" style="font-size:15px">${Helpers.esc(top.nombre)}</div>
+            <div class="ck-sub">${top.cantidad} u. · ${Helpers.fmt(top.total)}</div>
+          </div>` : ''}
+      </div>`;
 
-    <!-- DETALLE DE VENTAS -->
-    <div class="panel">
-      <div class="panel-head"><h3> Detalle de ventas</h3></div>
-      <div class="panel-body flush table-wrap">
-        <table><thead><tr><th>Fecha</th><th>Factura</th><th>Cliente</th><th>Vendedor/Cajero</th><th>Productos</th><th>Monto</th><th>Método</th><th>Estado</th></tr></thead>
-        <tbody>${ventas.length || creditos.length ?
-          [...ventas, ...creditos].sort((a, b) => new Date(b.fecha) - new Date(a.fecha)).map(f => {
-            const totalItems = f.items.reduce((sum, item) => sum + item.cantidad, 0);
-            return `<tr><td>${Helpers.fmtDateTime(f.fecha)}</td><td><b>${f.numero}</b></td><td>${Helpers.esc(f.clienteNombre)}</td>
-            <td>${Helpers.esc(f.usuario)}</td>
-            <td style="text-align:center"><span class="badge navy">${totalItems}</span></td>
-            <td>${Helpers.fmt(f.total)}</td><td>${Helpers.cap(f.metodo)}</td>
-            <td>${Helpers.estadoBadge(f.estado)}</td></tr>`;
-          }).join('') : Helpers.emptyRow('No hay ventas en este período', '')}
-        </tbody></table>
-      </div>
-    </div>
+    if (modo === 'productos-fecha') {
+      return kpis + `
+        <div class="panel">
+          <div class="panel-head">
+            <div><h3>Productos vendidos</h3><div class="desc">${detalle.items.length} producto(s) distintos</div></div>
+          </div>
+          <div class="panel-body flush table-wrap">
+            <table>
+              <thead><tr><th>Producto</th><th style="text-align:center">Cantidad</th><th style="text-align:center">Precio</th><th style="text-align:right">Subtotal</th></tr></thead>
+              <tbody>
+                ${detalle.items.length ? detalle.items.map(item => `
+                  <tr>
+                    <td><b>${Helpers.esc(item.nombre)}</b></td>
+                    <td style="text-align:center"><span class="badge teal">${item.cantidad}</span></td>
+                    <td style="text-align:center">${Helpers.fmt(item.precio)}</td>
+                    <td style="text-align:right">${Helpers.fmt(item.total)}</td>
+                  </tr>`).join('') : Helpers.emptyRow('No hay productos vendidos en este período', '')}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td colspan="2" style="text-align:right;font-weight:700;border-top:2px solid var(--line)">TOTAL</td>
+                  <td style="text-align:center;border-top:2px solid var(--line)">${detalle.items.length}</td>
+                  <td style="text-align:right;font-weight:700;border-top:2px solid var(--line)">${Helpers.fmt(totalVendido)}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>`;
+    }
 
-    <!-- ABONOS -->
-    <div class="panel">
-      <div class="panel-head"><h3> Abonos y pagos de crédito recibidos</h3></div>
-      <div class="panel-body flush table-wrap">
-        <table><thead><tr><th>Factura</th><th>Cliente</th><th>Cobrado por</th><th>Monto</th><th>Método</th><th>Fecha</th></tr></thead>
-        <tbody>${abonos.length ? abonos.sort((a, b) => new Date(b.fecha) - new Date(a.fecha)).map(a => `
-            <tr><td><b>${a.facturaNumero}</b></td><td>${Helpers.esc(a.clienteNombre)}</td><td>${Helpers.esc(a.usuario)}</td><td>${Helpers.fmt(a.monto)}</td><td>${Helpers.cap(a.metodo || 'efectivo')}</td><td>${Helpers.fmtDateTime(a.fecha)}</td></tr>
-          `).join('') : Helpers.emptyRow('No hay abonos en este período', '')}
-        </tbody></table>
-      </div>
-    </div>
+    if (modo === 'productos-producto') {
+      const productos = detalle.items.map(i => i.nombre);
+      const productoActual = productoFiltro !== 'todos' ? productoFiltro : (productos[0] || '');
 
-    <!-- CIERRES -->
-    <div class="panel"><div class="panel-head"><h3> Cierres de caja</h3></div>
-    <div class="panel-body flush table-wrap">
-      <table><thead><tr><th>Fecha</th><th>Usuario</th><th>Ventas sistema</th><th>Contado</th><th>Diferencia</th><th>Estado</th><th>Ajuste nómina</th></tr></thead>
-      <tbody>${cierres.length ? cierres.sort((a, b) => new Date(b.fecha) - new Date(a.fecha)).map(c => {
-        const estado = c.estado || (c.diferencia < -0.009 ? 'faltante' : c.diferencia > 0.009 ? 'sobrante' : 'exacto');
-        const estadoBadge = { exacto: '<span class="badge ok"> Sin faltante</span>', faltante: '<span class="badge danger"> Falta dinero</span>', sobrante: '<span class="badge teal"> Dinero de más</span>' }[estado];
-        const ajuste = estado === 'faltante'
-          ? `<span style="color:var(--danger);font-weight:700">− ${Helpers.fmt(Math.abs(c.diferencia))}</span>${c.motivoFaltante ? `<div style="font-size:11px;color:var(--muted)">${Helpers.esc(c.motivoFaltante)}</div>` : ''}`
-          : estado === 'sobrante'
-            ? `<span style="color:var(--teal-dark);font-weight:700">+ ${Helpers.fmt(c.diferencia)}</span>`
-            : '—';
-        return `<tr><td>${Helpers.fmtDateTime(c.fecha)}</td><td>${Helpers.esc(c.usuario)}</td><td>${Helpers.fmt(c.ventasSistema)}</td><td>${Helpers.fmt(c.contado)}</td>
-        <td><span class="badge ${Math.abs(c.diferencia) < 0.01 ? 'ok' : 'danger'}">${Helpers.fmt(c.diferencia)}</span></td>
-        <td>${estadoBadge}</td>
-        <td>${ajuste}</td></tr>`;
-      }).join('') : Helpers.emptyRow('No hay cierres en este período', '')}</tbody></table>
-    </div></div>`;
+      const historial = [];
+      ventas.forEach(f => {
+        (f.items || []).forEach(it => {
+          if (it.nombre === productoActual) {
+            historial.push({
+              fecha: f.fecha,
+              factura: f.numero,
+              cliente: f.clienteNombre,
+              usuario: f.usuario,
+              cantidad: it.cantidad,
+              precio: it.precio,
+              subtotal: it.precio * it.cantidad
+            });
+          }
+        });
+      });
+      const totalProducto = historial.reduce((a, h) => a + h.subtotal, 0);
+      const cantProducto = historial.reduce((a, h) => a + h.cantidad, 0);
+
+      return kpis + `
+        <div class="panel" style="margin-bottom:14px">
+          <div class="panel-body" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
+            <div class="field" style="flex:1;min-width:220px;margin:0">
+              <label>Producto</label>
+              <select id="cuadreFiltroProducto" onchange="CajaModule.refrescarCuadre('productos-producto')">
+                ${productos.map(p => `<option value="${Helpers.esc(p)}" ${p === productoActual ? 'selected' : ''}>${Helpers.esc(p)}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="cuadre-kpis">
+          <div class="cuadre-kpi">
+            <div class="ck-label">Unidades vendidas</div>
+            <div class="ck-value">${cantProducto}</div>
+          </div>
+          <div class="cuadre-kpi">
+            <div class="ck-label">Total facturado</div>
+            <div class="ck-value">${Helpers.fmt(totalProducto)}</div>
+          </div>
+          <div class="cuadre-kpi">
+            <div class="ck-label">Nº de ventas</div>
+            <div class="ck-value">${historial.length}</div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><h3>Historial — ${Helpers.esc(productoActual || '—')}</h3></div>
+          <div class="panel-body flush table-wrap">
+            <table>
+              <thead><tr><th>Fecha</th><th>Factura</th><th>Cliente</th><th>Usuario</th><th style="text-align:center">Cant.</th><th style="text-align:right">Subtotal</th></tr></thead>
+              <tbody>
+                ${historial.length ? historial.sort((a, b) => new Date(b.fecha) - new Date(a.fecha)).map(h => `
+                  <tr>
+                    <td>${Helpers.fmtDateTime(h.fecha)}</td>
+                    <td><b>${h.factura}</b></td>
+                    <td>${Helpers.esc(h.cliente)}</td>
+                    <td>${Helpers.esc(h.usuario)}</td>
+                    <td style="text-align:center">${h.cantidad}</td>
+                    <td style="text-align:right">${Helpers.fmt(h.subtotal)}</td>
+                  </tr>`).join('') : Helpers.emptyRow('No se ha vendido este producto en el período', '')}
+              </tbody>
+            </table>
+          </div>
+        </div>`;
+    }
+
+    if (modo === 'productos-top') {
+      return kpis + `
+        <div class="panel">
+          <div class="panel-head">
+            <div><h3>🏆 Productos más vendidos</h3><div class="desc">Ordenados por unidades vendidas</div></div>
+          </div>
+          <div class="panel-body">
+            <div class="cuadre-rank">
+              ${detalle.items.length ? detalle.items.map((item, i) => `
+                <div class="cuadre-rank-row ${i === 0 ? 'is-first' : ''}">
+                  <div class="cuadre-rank-pos">${i + 1}</div>
+                  <div class="cuadre-rank-name">${Helpers.esc(item.nombre)}</div>
+                  <div class="cuadre-rank-amount">${Helpers.fmt(item.total)}</div>
+                  <div class="cuadre-rank-qty">${item.cantidad} u.</div>
+                </div>`).join('') : '<div class="cuadre-empty"><span class="ic">📦</span>No hay ventas en este período</div>'}
+            </div>
+          </div>
+        </div>`;
+    }
+
+    return kpis;
+  },
+
+  // =====================================================================
+  // DETALLE DE VENTAS
+  // =====================================================================
+  _renderVentas(ventas, creditos, modo) {
+    const todas = [...ventas, ...creditos];
+    const totalFacturado = ventas.reduce((a, f) => a + f.total, 0);
+
+    const porUsuario = {};
+    ventas.forEach(f => {
+      if (!porUsuario[f.usuario]) porUsuario[f.usuario] = { usuario: f.usuario, total: 0, count: 0 };
+      porUsuario[f.usuario].total += f.total;
+      porUsuario[f.usuario].count += 1;
+    });
+    const rankingUsuarios = Object.values(porUsuario).sort((a, b) => b.total - a.total);
+    const usuarioTop = rankingUsuarios[0];
+
+    const kpis = `
+      <div class="cuadre-kpis">
+        <div class="cuadre-kpi">
+          <div class="ck-label">Total facturado</div>
+          <div class="ck-value">${Helpers.fmt(totalFacturado)}</div>
+          <div class="ck-sub">${ventas.length} venta(s)</div>
+        </div>
+        <div class="cuadre-kpi">
+          <div class="ck-label">Ticket promedio</div>
+          <div class="ck-value">${ventas.length ? Helpers.fmt(totalFacturado / ventas.length) : Helpers.fmt(0)}</div>
+        </div>
+        ${usuarioTop ? `
+          <div class="cuadre-kpi is-top">
+            <div class="ck-label">🏆 Usuario TOP</div>
+            <div class="ck-value" style="font-size:15px">${Helpers.esc(usuarioTop.usuario)}</div>
+            <div class="ck-sub">${usuarioTop.count} ventas · ${Helpers.fmt(usuarioTop.total)}</div>
+          </div>` : ''}
+      </div>`;
+
+    if (modo === 'ventas-fecha') {
+      return kpis + `
+        <div class="panel">
+          <div class="panel-head"><h3>Detalle de ventas</h3></div>
+          <div class="panel-body flush table-wrap">
+            <table>
+              <thead><tr><th>Fecha</th><th>Factura</th><th>Cliente</th><th>Usuario</th><th style="text-align:center">Items</th><th>Monto</th><th>Método</th><th>Estado</th></tr></thead>
+              <tbody>
+                ${todas.length ? todas.sort((a, b) => new Date(b.fecha) - new Date(a.fecha)).map(f => {
+                  const items = f.items.reduce((s, i) => s + i.cantidad, 0);
+                  return `<tr>
+                    <td>${Helpers.fmtDateTime(f.fecha)}</td>
+                    <td><b>${f.numero}</b></td>
+                    <td>${Helpers.esc(f.clienteNombre)}</td>
+                    <td>${Helpers.esc(f.usuario)}</td>
+                    <td style="text-align:center"><span class="badge navy">${items}</span></td>
+                    <td>${Helpers.fmt(f.total)}</td>
+                    <td>${Helpers.cap(f.metodo)}</td>
+                    <td>${Helpers.estadoBadge(f.estado)}</td>
+                  </tr>`;
+                }).join('') : Helpers.emptyRow('No hay ventas en este período', '')}
+              </tbody>
+            </table>
+          </div>
+        </div>`;
+    }
+
+    if (modo === 'ventas-usuario') {
+      const usuarios = Object.keys(porUsuario).sort();
+      return kpis + (usuarios.length ? usuarios.map(u => {
+        const ventasU = ventas.filter(f => f.usuario === u).sort((a, b) => new Date(b.fecha) - new Date(a.fecha));
+        const totalU = ventasU.reduce((a, f) => a + f.total, 0);
+        return `
+          <div class="panel">
+            <div class="panel-head">
+              <div><h3>${Helpers.esc(u)}</h3><div class="desc">${ventasU.length} venta(s) · ${Helpers.fmt(totalU)}</div></div>
+            </div>
+            <div class="panel-body flush table-wrap">
+              <table>
+                <thead><tr><th>Fecha</th><th>Factura</th><th>Cliente</th><th>Monto</th><th>Método</th></tr></thead>
+                <tbody>
+                  ${ventasU.map(f => `<tr>
+                    <td>${Helpers.fmtDateTime(f.fecha)}</td>
+                    <td><b>${f.numero}</b></td>
+                    <td>${Helpers.esc(f.clienteNombre)}</td>
+                    <td>${Helpers.fmt(f.total)}</td>
+                    <td>${Helpers.cap(f.metodo)}</td>
+                  </tr>`).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>`;
+      }).join('') : '<div class="panel"><div class="panel-body"><div class="cuadre-empty"><span class="ic">🧾</span>Sin ventas en el período</div></div></div>');
+    }
+
+    if (modo === 'ventas-top') {
+      return kpis + `
+        <div class="panel">
+          <div class="panel-head"><h3>🏆 Ranking de usuarios</h3></div>
+          <div class="panel-body">
+            <div class="cuadre-rank">
+              ${rankingUsuarios.length ? rankingUsuarios.map((u, i) => `
+                <div class="cuadre-rank-row ${i === 0 ? 'is-first' : ''}">
+                  <div class="cuadre-rank-pos">${i + 1}</div>
+                  <div class="cuadre-rank-name">${Helpers.esc(u.usuario)}</div>
+                  <div class="cuadre-rank-amount">${Helpers.fmt(u.total)}</div>
+                  <div class="cuadre-rank-qty">${u.count} ventas</div>
+                </div>`).join('') : '<div class="cuadre-empty"><span class="ic">🧾</span>Sin ventas en el período</div>'}
+            </div>
+          </div>
+        </div>`;
+    }
+
+    return kpis;
+  },
+
+  // =====================================================================
+  // CIERRES DE CAJA
+  // =====================================================================
+  _renderCierres(cierres, modo) {
+    const totalCierres = cierres.length;
+    const montoCerrado = cierres.reduce((a, c) => a + (c.contado || 0), 0);
+
+    const horas = cierres.map(c => {
+      if (!c.fecha) return null;
+      const d = new Date(c.fecha);
+      return d.getHours() * 60 + d.getMinutes();
+    }).filter(h => h !== null);
+    const promMinutos = horas.length ? Math.round(horas.reduce((a, h) => a + h, 0) / horas.length) : 0;
+    const promHoras = Math.floor(promMinutos / 60);
+    const promMins = promMinutos % 60;
+    const horaPromedioStr = horas.length ? `${String(promHoras).padStart(2, '0')}:${String(promMins).padStart(2, '0')}` : '—';
+
+    const porUsuario = {};
+    cierres.forEach(c => {
+      const u = c.usuario || c.usuarioUsername || '—';
+      porUsuario[u] = (porUsuario[u] || 0) + 1;
+    });
+    const usuarioTop = Object.entries(porUsuario).sort((a, b) => b[1] - a[1])[0];
+
+    const kpis = `
+      <div class="cuadre-kpis">
+        <div class="cuadre-kpi">
+          <div class="ck-label">Total cierres</div>
+          <div class="ck-value">${totalCierres}</div>
+        </div>
+        <div class="cuadre-kpi">
+          <div class="ck-label">Monto cerrado</div>
+          <div class="ck-value">${Helpers.fmt(montoCerrado)}</div>
+        </div>
+        <div class="cuadre-kpi">
+          <div class="ck-label"> Hora promedio</div>
+          <div class="ck-value">${horaPromedioStr}</div>
+          <div class="ck-sub">${horas.length} cierre(s) contados</div>
+        </div>
+        ${usuarioTop ? `
+          <div class="cuadre-kpi is-top">
+            <div class="ck-label">🏆 Más cierres</div>
+            <div class="ck-value" style="font-size:15px">${Helpers.esc(usuarioTop[0])}</div>
+            <div class="ck-sub">${usuarioTop[1]} cierre(s)</div>
+          </div>` : ''}
+      </div>`;
+
+    const renderTablaCierres = (lista) => `
+      <table>
+        <thead><tr><th>Fecha</th><th>Hora</th><th>Usuario</th><th>Ventas sistema</th><th>Contado</th><th>Diferencia</th><th>Estado</th></tr></thead>
+        <tbody>
+          ${lista.length ? lista.sort((a, b) => new Date(b.fecha) - new Date(a.fecha)).map(c => {
+            const estado = c.estado || (c.diferencia < -0.009 ? 'faltante' : c.diferencia > 0.009 ? 'sobrante' : 'exacto');
+            const badge = { exacto: '<span class="badge ok">Sin faltante</span>', faltante: '<span class="badge danger">Falta dinero</span>', sobrante: '<span class="badge teal">Dinero de más</span>' }[estado];
+            const hora = c.fecha ? new Date(c.fecha).toLocaleTimeString('es-DO', { hour: '2-digit', minute: '2-digit' }) : '—';
+            return `<tr>
+              <td>${Helpers.fmtDate(c.fecha)}</td>
+              <td><b>${hora}</b></td>
+              <td>${Helpers.esc(c.usuario || c.usuarioUsername || '—')}</td>
+              <td>${Helpers.fmt(c.ventasSistema)}</td>
+              <td>${Helpers.fmt(c.contado)}</td>
+              <td><span class="badge ${Math.abs(c.diferencia) < 0.01 ? 'ok' : 'danger'}">${Helpers.fmt(c.diferencia)}</span></td>
+              <td>${badge}</td>
+            </tr>`;
+          }).join('') : Helpers.emptyRow('No hay cierres en este período', '')}
+        </tbody>
+      </table>`;
+
+    if (modo === 'cierres-fecha') {
+      return kpis + `
+        <div class="panel">
+          <div class="panel-head"><h3>Cierres de caja</h3></div>
+          <div class="panel-body flush table-wrap">${renderTablaCierres(cierres)}</div>
+        </div>`;
+    }
+
+    if (modo === 'cierres-usuario') {
+      const usuarios = [...new Set(cierres.map(c => c.usuario || c.usuarioUsername))].sort();
+      return kpis + (usuarios.length ? usuarios.map(u => {
+        const lista = cierres.filter(c => (c.usuario || c.usuarioUsername) === u);
+        const total = lista.reduce((a, c) => a + (c.contado || 0), 0);
+        return `
+          <div class="panel">
+            <div class="panel-head">
+              <div><h3>${Helpers.esc(u)}</h3><div class="desc">${lista.length} cierre(s) · ${Helpers.fmt(total)}</div></div>
+            </div>
+            <div class="panel-body flush table-wrap">${renderTablaCierres(lista)}</div>
+          </div>`;
+      }).join('') : '<div class="panel"><div class="panel-body"><div class="cuadre-empty"><span class="ic">💰</span>Sin cierres</div></div></div>');
+    }
+
+    if (modo === 'cierres-promedio') {
+      const porHora = {};
+      cierres.forEach(c => {
+        if (!c.fecha) return;
+        const h = new Date(c.fecha).getHours();
+        porHora[h] = (porHora[h] || 0) + 1;
+      });
+      const horasOrdenadas = Object.entries(porHora).sort((a, b) => a[0] - b[0]);
+      const maxHora = Math.max(...horasOrdenadas.map(h => h[1]), 1);
+
+      return kpis + `
+        <div class="panel">
+          <div class="panel-head">
+            <div><h3>Distribución de cierres por hora</h3><div class="desc">Cuántos cierres se hacen a cada hora del día</div></div>
+          </div>
+          <div class="panel-body">
+            ${horasOrdenadas.length ? horasOrdenadas.map(([h, count]) => `
+              <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
+                <div style="width:50px;font-weight:700;font-size:13px">${String(h).padStart(2, '0')}:00</div>
+                <div style="flex:1;height:22px;background:var(--surface-2);border-radius:6px;overflow:hidden;position:relative">
+                  <div style="height:100%;width:${(count / maxHora) * 100}%;background:linear-gradient(90deg,var(--accent-soft),var(--accent));border-radius:6px;transition:width .3s"></div>
+                </div>
+                <div style="width:40px;text-align:right;font-weight:650;color:var(--navy)">${count}</div>
+              </div>`).join('') : '<div class="cuadre-empty"><span class="ic">🕐</span>Sin datos</div>'}
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><h3>Detalle por cierre</h3></div>
+          <div class="panel-body flush table-wrap">${renderTablaCierres(cierres)}</div>
+        </div>`;
+    }
+
+    return kpis;
   },
 
   // =====================================================================
@@ -233,23 +560,23 @@ const CajaTemplates = {
     const username = session?.username;
     const hoyISO = Helpers.todayISO();
 
-    const facturas = DB.get('facturas').filter(f => 
-      f.usuario === username && 
-      (f.fecha || '').slice(0, 10) === hoyISO && 
+    const facturas = DB.get('facturas').filter(f =>
+      f.usuario === username &&
+      (f.fecha || '').slice(0, 10) === hoyISO &&
       !f.anulada
     );
-    
+
     const ventas = facturas.filter(f => f.estado === 'pagada');
     const totalVentas = ventas.reduce((a, f) => a + f.total, 0);
     const creditos = facturas.filter(f => f.metodo === 'credito');
     const totalCreditos = creditos.reduce((a, f) => a + f.total, 0);
-    const abonos = (DB.get('abonos') || []).filter(a => 
-      a.usuario === username && 
+    const abonos = (DB.get('abonos') || []).filter(a =>
+      a.usuario === username &&
       (a.fecha || '').slice(0, 10) === hoyISO
     );
     const totalAbonos = abonos.reduce((a, x) => a + x.monto, 0);
-    const cierres = (DB.get('cierres') || []).filter(c => 
-      c.usuarioUsername === username && 
+    const cierres = (DB.get('cierres') || []).filter(c =>
+      c.usuarioUsername === username &&
       (c.fecha || '').slice(0, 10) === hoyISO
     );
 
@@ -267,7 +594,6 @@ const CajaTemplates = {
       <div class="kpi navy"><div class="label"> Total recibido hoy</div><div class="value">${Helpers.fmt(totalVentas + totalAbonos)}</div></div>
     </div>
 
-    <!-- DETALLE DE PRODUCTOS VENDIDOS HOY -->
     <div class="panel">
       <div class="panel-head">
         <div>
@@ -305,7 +631,6 @@ const CajaTemplates = {
       </div>
     </div>
 
-    <!-- VENTAS DE HOY -->
     <div class="panel">
       <div class="panel-head"><div><h3> Mis ventas de hoy</h3><div class="desc">${Helpers.fmtDate(hoyISO)}</div></div></div>
       <div class="panel-body flush">
@@ -325,7 +650,6 @@ const CajaTemplates = {
       </div>
     </div>
 
-    <!-- ABONOS -->
     <div class="panel">
       <div class="panel-head"><h3> Mis abonos y pagos de crédito recibidos hoy</h3></div>
       <div class="panel-body flush table-wrap">
@@ -337,7 +661,6 @@ const CajaTemplates = {
       </div>
     </div>
 
-    <!-- CIERRES -->
     <div class="panel"><div class="panel-head"><h3> Mis cierres de caja</h3></div>
     <div class="panel-body flush table-wrap">
       <table><thead><tr><th>Fecha</th><th>Ventas sistema</th><th>Contado</th><th>Diferencia</th><th>Estado</th><th>Ajuste nómina</th></tr></thead>
@@ -512,4 +835,4 @@ CajaModule.renderCierre = CajaTemplates.cierre;
 CajaModule._resetFechas = CajaTemplates._resetFechas;
 
 window.CajaTemplates = CajaTemplates;
-console.log(' CajaTemplates cargado correctamente con selector de rango de fechas');
+console.log(' CajaTemplates cargado correctamente con pestañas y sub-vistas');

@@ -1,14 +1,27 @@
 /* =====================================================================
    MÓDULO: CAJA - Controlador de caja
-   VERSIÓN MEJORADA - Con validación correcta para cierre
+   VERSIÓN MEJORADA - Con validación correcta para cierre + Cuadre con pestañas
    ===================================================================== */
 
 const CajaModule = {
-  refrescarCuadre() {
+  _cuadreModo: 'productos-fecha',
+
+  // ⭐ MEJORADO: refrescarCuadre ahora acepta "modo" y propaga fechas + producto
+  refrescarCuadre(modo) {
     const empleado = document.getElementById('cuadreFiltroEmpleado')?.value || 'todos';
-    const periodo = document.getElementById('cuadreFiltroPeriodo')?.value || 'dia';
+    const desde = document.getElementById('cuadreFechaDesde')?.value || '';
+    const hasta = document.getElementById('cuadreFechaHasta')?.value || '';
+    const producto = document.getElementById('cuadreFiltroProducto')?.value || 'todos';
+
+    const modoActual = modo || CajaModule._cuadreModo || 'productos-fecha';
+    CajaModule._cuadreModo = modoActual;
+
     const cont = document.getElementById('cuadreResultados');
-    if (cont) cont.innerHTML = CajaTemplates.cuadreResultadosAdmin(empleado, periodo);
+    if (cont) cont.innerHTML = CajaTemplates.cuadreResultadosAdmin(empleado, desde, hasta, modoActual, producto);
+
+    document.querySelectorAll('.cuadre-tab').forEach(t => {
+      t.classList.toggle('active', t.dataset.modo === modoActual);
+    });
   },
 
   abrirCaja() {
@@ -33,13 +46,12 @@ const CajaModule = {
     CajaService.abrirCaja(fondo, usuario);
     Modal.close();
     Toast.show('Caja abierta correctamente.');
-    
-    // ⭐ REGISTRAR APERTURA DE CAJA
+
     AuditoriasModule.registrar('Apertura de caja', {
       fondoInicial: fondo,
       usuario: usuario?.name || 'sistema'
     }, 'caja');
-    
+
     App.refresh();
     App.updateCajaStatus();
     if (typeof VentasModule !== 'undefined' && VentasModule._renderVentasView) {
@@ -52,24 +64,18 @@ const CajaModule = {
       Toast.show('No tienes permiso para cerrar la caja.', 'err');
       return;
     }
-    
+
     const caja = CajaService.getEstado();
     if (!caja.abierta) return Toast.show('La caja ya está cerrada.', 'warn');
 
-    //  VALIDACIÓN 1: Ventas en espera (SÍ bloquean)
     const validacion = VentasModule.validarCierreCaja();
     if (!validacion.ok) {
       return Toast.show(validacion.message, 'err');
     }
 
-    //  VALIDACIÓN 2: Créditos pendientes (NO bloquean, solo aviso)
     const creditos = DB.get('creditos') || [];
     const pendientes = creditos.filter(c => c.estado === 'pendiente' && c.saldo > 0);
 
-    //  Datos para el detalle que va justo encima de "Contar billetes"
-    //  ⭐ Desglose completo del turno: ventas por método, abonos por método,
-    //  gastos y pagos a suplidores en efectivo. Solo el efectivo afecta el
-    //  "se espera en caja"; el resto se muestra como referencia informativa.
     const session = AuthService.session();
     const misFacturasHoy = DB.get('facturas').filter(f => f.usuario === session?.username && Helpers.isToday(f.fecha) && !f.anulada);
     const totalVendidoHoy = misFacturasHoy.reduce((a, f) => a + f.total, 0);
@@ -88,7 +94,6 @@ const CajaModule = {
     const pagosSuplidoresHoy = (DB.get('pagosSuplidores') || []).filter(p => p.usuario === session?.username && p.metodo === 'efectivo' && Helpers.isToday(p.fecha));
     const totalPagosSuplidoresEfectivo = pagosSuplidoresHoy.reduce((a, p) => a + p.monto, 0);
 
-    // Abrir modal de cierre
     Modal.open(`
       <div class="modal-head"><h3> Cerrar Caja</h3><button class="modal-close" onclick="Modal.close()">✕</button></div>
       <div class="modal-body">
@@ -141,16 +146,14 @@ const CajaModule = {
           ${pendientes.length} cliente(s) con ${Helpers.fmt(pendientes.reduce((sum, c) => sum + c.saldo, 0))}
           <br><small style="color:#856404;">Estos créditos se registrarán como cuentas por cobrar al cerrar.</small>
         </div>` : ''}
-        
+
         <p style="font-weight:700;font-size:13px;margin-bottom:10px;color:var(--navy)"> ¿Cómo quieres cerrar la caja?</p>
 
-        <!-- ⭐ Selector de modo de cierre -->
         <div style="display:flex;gap:8px;margin-bottom:14px">
           <button type="button" id="tabModoDirecto" class="btn btn-sm btn-teal" style="flex:1" onclick="CajaModule.cambiarModoCierre('directo')"> Saldo total</button>
           <button type="button" id="tabModoBilletes" class="btn btn-sm btn-outline" style="flex:1" onclick="CajaModule.cambiarModoCierre('billetes')"> Contador de billetes</button>
         </div>
 
-        <!-- Modo 1: ingresar el saldo total contado directamente -->
         <div id="panelSaldoDirecto" style="margin-bottom:16px;padding:12px;background:#e8f5e9;border-radius:8px;border-left:4px solid #2e7d32;">
           <label style="display:block;font-weight:600;font-size:14px;color:#1b5e20;margin-bottom:8px;"> Saldo en caja (total contado):</label>
           <input type="number" id="saldoContadoDirecto" min="0" step="0.01" value=""
@@ -159,7 +162,6 @@ const CajaModule = {
                  oninput="CajaModule.actualizarEstadoCierre()">
         </div>
 
-        <!-- Modo 2: contar billetes y monedas uno por uno -->
         <div id="panelContarBilletes" style="display:none;margin-bottom:16px">
           <p style="font-size:12.5px;color:var(--muted);margin-bottom:10px">Introduce la cantidad de cada denominación. El total se calcula automáticamente.</p>
           <div class="bill-count-grid">
@@ -177,18 +179,16 @@ const CajaModule = {
           <span>Efectivo esperado en caja (sistema):</span>
           <span>${Helpers.fmt(caja.totalVentas || 0)}</span>
         </div>
-        <div style="font-size:11px;color:var(--muted);margin-top:-6px;margin-bottom:6px">Incluye el fondo con el que abriste, más ventas y abonos SOLO en efectivo, menos pagos de servicio/suplidores pagados en efectivo. Tarjeta, transferencia y crédito no se cuentan aquí porque no son dinero físico en la gaveta.</div>
+        <div style="font-size:11px;color:var(--muted);margin-top:-6px;margin-bottom:6px">Incluye el fondo con el que abriste, más ventas y abonos SOLO en efectivo, menos pagos de servicio/suplidores pagados en efectivo.</div>
         <div style="margin-top:10px;padding:12px;background:#f8fafc;border-radius:8px;display:flex;justify-content:space-between;font-weight:600;font-size:16px">
           <span>Diferencia:</span>
           <span id="diferenciaPreview">RD$ 0.00</span>
         </div>
 
-        <!-- ⭐ Estado del cierre en tiempo real -->
         <div id="estadoCierreBadge" style="margin-top:12px;padding:12px 14px;border-radius:8px;font-weight:700;font-size:14px;text-align:center;background:#f1f5f9;color:var(--muted)">
           Ingresa el saldo contado para ver el estado de la caja
         </div>
 
-        <!-- ⭐ Motivo obligatorio si hay faltante -->
         <div id="wrapMotivoFaltante" class="field" style="display:none;margin-top:14px">
           <label style="color:var(--danger)"> Motivo del faltante (obligatorio)</label>
           <input id="motivoFaltante" placeholder="Ej: Error al dar cambio, gasto no registrado, etc.">
@@ -209,10 +209,6 @@ const CajaModule = {
     CajaModule.actualizarEstadoCierre();
   },
 
-  /**
-   * ⭐ Calcula la combinación óptima de billetes/monedas para un total dado.
-   * Se usa como sugerencia al pasar del modo "saldo total" al modo "contador de billetes".
-   */
   _combinacionOptima(total) {
     const sorted = [...DENOMINACIONES].sort((a, b) => b.val - a.val);
     let restante = Math.round(total * 100) / 100;
@@ -229,11 +225,6 @@ const CajaModule = {
     return { conteo, restante };
   },
 
-  /**
-   * ⭐ Cambia entre el modo "saldo total" (directo) y "contador de billetes",
-   * mostrando el panel correspondiente y precargando una sugerencia de billetes
-   * cuando se pasa al conteo manual.
-   */
   cambiarModoCierre(modo) {
     CajaModule._modoCierre = modo;
     const panelDirecto = document.getElementById('panelSaldoDirecto');
@@ -247,7 +238,6 @@ const CajaModule = {
       if (tabDirecto) { tabDirecto.className = 'btn btn-sm btn-outline'; }
       if (tabBilletes) { tabBilletes.className = 'btn btn-sm btn-teal'; }
 
-      // Sugerir conteo de billetes según lo que había en el saldo directo
       const saldoInput = document.getElementById('saldoContadoDirecto');
       const total = parseFloat(saldoInput?.value) || 0;
       if (total > 0) {
@@ -266,9 +256,6 @@ const CajaModule = {
     CajaModule.actualizarEstadoCierre();
   },
 
-  /**
-   * ⭐ Obtiene el total contado según el modo activo (saldo directo o billetes).
-   */
   obtenerContadoActual() {
     if (CajaModule._modoCierre === 'billetes') {
       let total = 0;
@@ -282,11 +269,6 @@ const CajaModule = {
     return Math.round(((parseFloat(input?.value) || 0)) * 100) / 100;
   },
 
-  /**
-   * ⭐ Función central: recalcula el total contado, la diferencia y el
-   * estado de la caja (sin faltante / falta dinero / dinero de más) en
-   * tiempo real, y exige el motivo cuando hay faltante.
-   */
   actualizarEstadoCierre() {
     const contado = CajaModule.obtenerContadoActual();
 
@@ -331,9 +313,6 @@ const CajaModule = {
       return Toast.show('Ingresa el saldo contado en caja antes de cerrar.', 'err');
     }
 
-    // Detalle de denominaciones: si se contó billete a billete, se usa lo
-    // ingresado; si fue por saldo directo, se guarda la combinación óptima
-    // solo como referencia para el reporte impreso.
     const detalle = {};
     if (modo === 'billetes') {
       DENOMINACIONES.forEach(d => {
@@ -348,13 +327,11 @@ const CajaModule = {
     const obs = document.getElementById('obsCierre')?.value.trim() || '';
     const usuario = AuthService.session();
 
-    // Guardar referencia a la caja ANTES de cerrarla
     const caja = CajaService.getEstado();
     const totalSistema = caja.totalVentas || 0;
     const fondoInicial = caja.fondoInicial || 0;
     const fechaApertura = caja.fechaApertura;
 
-    //  Estado y validación del motivo de faltante (OBLIGATORIO si falta dinero)
     const diferenciaPrevia = Math.round((contado - totalSistema) * 100) / 100;
     const estadoPrevio = CajaService.estadoCierre(diferenciaPrevia);
     const motivoFaltante = document.getElementById('motivoFaltante')?.value.trim() || '';
@@ -365,15 +342,13 @@ const CajaModule = {
       return;
     }
 
-    //  Limpiar ventas en espera procesadas antes de cerrar
     if (typeof VentasModule !== 'undefined' && VentasModule.limpiarEnEsperaProcesadas) {
       VentasModule.limpiarEnEsperaProcesadas();
     }
 
-    //  Registrar créditos pendientes como cuentas por cobrar
     const creditos = DB.get('creditos') || [];
     const pendientes = creditos.filter(c => c.estado === 'pendiente' && c.saldo > 0);
-    
+
     if (pendientes.length > 0) {
       const contabilidad = DB.get('contabilidad') || [];
       pendientes.forEach(c => {
@@ -389,7 +364,7 @@ const CajaModule = {
         });
       });
       DB.save('contabilidad', contabilidad);
-      
+
       creditos.forEach(c => {
         if (c.estado === 'pendiente' && c.saldo > 0) {
           c.estado = 'registrado_contabilidad';
@@ -398,7 +373,6 @@ const CajaModule = {
       DB.save('creditos', creditos);
     }
 
-    //  Verificar nuevamente ventas en espera antes de cerrar
     const enEspera = DB.get('enEspera') || [];
     const validas = enEspera.filter(e => e.cart && e.cart.length > 0);
     if (validas.length > 0) {
@@ -407,7 +381,6 @@ const CajaModule = {
       return;
     }
 
-    // Ejecutar cierre
     const result = CajaService.cerrarCaja(contado, detalle, obs, usuario, motivoFaltante, modo);
     DB.saveAll();
     Modal.close();
@@ -418,8 +391,7 @@ const CajaModule = {
         ? `Dinero de más: ${Helpers.fmt(result.diferencia)}`
         : 'Sin faltante';
     Toast.show(` Caja cerrada. ${mensajeEstado}`, result.estado === 'faltante' ? 'warn' : 'ok');
-    
-    // ⭐ REGISTRAR CIERRE DE CAJA
+
     AuditoriasModule.registrar('Cierre de caja', {
       contado: contado,
       ventasSistema: totalSistema,
@@ -429,15 +401,11 @@ const CajaModule = {
       fondoInicial: fondoInicial,
       observaciones: obs || 'Sin observaciones'
     }, 'caja');
-    
-    // Mostrar resumen de cierre
+
     const session = AuthService.session();
     const gastosHoy = (DB.get('gastos') || []).filter(g => g.usuario === session?.username && g.metodo === 'efectivo' && Helpers.isToday(g.fecha));
     const pagosSuplidoresHoy = (DB.get('pagosSuplidores') || []).filter(p => p.usuario === session?.username && p.metodo === 'efectivo' && Helpers.isToday(p.fecha));
     CajaModule.mostrarResumenCierre({
-      //  Antes se leía result.totalVentas, que siempre era undefined porque
-      //  CajaService.cerrarCaja() nunca devuelve ese campo. Se usa el
-      //  "efectivo esperado en caja" (totalSistema), que sí es correcto.
       totalVentas: totalSistema,
       saldoFinal: contado,
       diferencia: result.diferencia || 0,
@@ -455,7 +423,7 @@ const CajaModule = {
       pagosSuplidoresHoy,
       totalPagosSuplidoresEfectivo: pagosSuplidoresHoy.reduce((a, p) => a + p.monto, 0)
     });
-    
+
     App.refresh();
     App.updateCajaStatus();
     if (typeof VentasModule !== 'undefined' && VentasModule._renderVentasView) {
@@ -531,8 +499,6 @@ const CajaModule = {
       </div>`);
   },
 
-  // Genera un reporte de cierre de caja limpio y profesional (formato carta)
-  // y lo manda a imprimir, usando los datos del último cierre realizado.
   imprimirCierre() {
     Print.cierre(CajaModule._ultimoCierreDatos);
   }
