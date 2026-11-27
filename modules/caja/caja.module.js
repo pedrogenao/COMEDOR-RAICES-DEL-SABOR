@@ -1,6 +1,8 @@
 /* =====================================================================
    MÓDULO: CAJA - Controlador de caja
    VERSIÓN MEJORADA - Con validación correcta para cierre + Cuadre con pestañas
+   MEJORA: Envío de resumen de cierre por Telegram
+   FIX: Ventas del día en Telegram = totalVendidoHoy (sin fondo ni ajustes)
    ===================================================================== */
 
 const CajaModule = {
@@ -403,8 +405,12 @@ const CajaModule = {
     }, 'caja');
 
     const session = AuthService.session();
+    const misFacturasHoyT = DB.get('facturas').filter(f => f.usuario === session?.username && Helpers.isToday(f.fecha) && !f.anulada);
+    const totalVendidoHoyT = misFacturasHoyT.reduce((a, f) => a + f.total, 0);
+
     const gastosHoy = (DB.get('gastos') || []).filter(g => g.usuario === session?.username && g.metodo === 'efectivo' && Helpers.isToday(g.fecha));
     const pagosSuplidoresHoy = (DB.get('pagosSuplidores') || []).filter(p => p.usuario === session?.username && p.metodo === 'efectivo' && Helpers.isToday(p.fecha));
+
     CajaModule.mostrarResumenCierre({
       totalVentas: totalSistema,
       saldoFinal: contado,
@@ -423,6 +429,23 @@ const CajaModule = {
       pagosSuplidoresHoy,
       totalPagosSuplidoresEfectivo: pagosSuplidoresHoy.reduce((a, p) => a + p.monto, 0)
     });
+
+    // 📤 Enviar resumen a Telegram (async, no bloquea la UI)
+    CajaModule.enviarTelegram({
+      usuario: session?.name || usuario?.name || '—',
+      fechaApertura,
+      fondoInicial,
+      totalVendidoHoy: totalVendidoHoyT,
+      efectivoEsperado: totalSistema,
+      totalGastosEfectivo: gastosHoy.reduce((a, g) => a + g.monto, 0),
+      totalPagosSuplidoresEfectivo: pagosSuplidoresHoy.reduce((a, p) => a + p.monto, 0),
+      saldoFinal: contado,
+      diferencia: result.diferencia || 0,
+      estado: result.estado,
+      motivoFaltante,
+      creditosPendientes: pendientes.length,
+      totalCreditos: pendientes.reduce((sum, c) => sum + c.saldo, 0)
+    }).catch(() => {});
 
     App.refresh();
     App.updateCajaStatus();
@@ -501,5 +524,86 @@ const CajaModule = {
 
   imprimirCierre() {
     Print.cierre(CajaModule._ultimoCierreDatos);
+  },
+
+  // =====================================================================
+  // TELEGRAM — Enviar resumen de cierre por Telegram
+  // ⚠️ Frontend puro: las credenciales son visibles en el navegador.
+  //    Cambia el token en BotFather si lo compartiste.
+  // =====================================================================
+  async enviarTelegram(datos) {
+    const TOKEN   = '7750443644:AAEYkq7BHd36hh5aqrDc0Iv_qjUwEL9tdoo';
+    const CHAT_ID = '1692859808';
+
+    if (!TOKEN || !CHAT_ID) {
+      console.warn('[Telegram] Falta TOKEN o CHAT_ID');
+      return;
+    }
+
+    const fmt = (n) => Helpers.fmt(Number(n) || 0);
+
+    const fechaApertura = datos.fechaApertura
+      ? new Date(datos.fechaApertura).toLocaleString('es-DO', { dateStyle: 'short', timeStyle: 'short' })
+      : '—';
+
+    const estadoTexto = {
+      exacto:   ' Sin faltante',
+      faltante: ` Falta dinero: ${fmt(Math.abs(datos.diferencia))}`,
+      sobrante: ` Dinero de más: ${fmt(datos.diferencia)}`
+    }[datos.estado] || '—';
+
+    let msg = '';
+    msg += ` *CIERRE DE CAJA*\n`;
+    msg += `\n`;
+    msg += ` *Cajera:* ${Helpers.esc(datos.usuario || AuthService.session()?.name || '—')}\n`;
+    msg += ` *Apertura:* ${fechaApertura}\n`;
+    msg += ` *Fondo inicial:* ${fmt(datos.fondoInicial)}\n`;
+    msg += ` *Ventas del día:* ${fmt(datos.totalVendidoHoy)}\n`;
+    msg += ` *Efectivo esperado en caja:* ${fmt(datos.efectivoEsperado)}\n`;
+
+    if (datos.totalGastosEfectivo > 0) {
+      msg += ` *Pagos de servicio:* −${fmt(datos.totalGastosEfectivo)}\n`;
+    }
+    if (datos.totalPagosSuplidoresEfectivo > 0) {
+      msg += ` *Pagos a suplidores:* −${fmt(datos.totalPagosSuplidoresEfectivo)}\n`;
+    }
+
+    msg += `\n`;
+    msg += ` *Total contado:* ${fmt(datos.saldoFinal)}\n`;
+    msg += ` *Diferencia:* ${datos.diferencia > 0 ? '+' : ''}${fmt(datos.diferencia)}\n`;
+    msg += `${estadoTexto}\n`;
+
+    if (datos.motivoFaltante) {
+      msg += `\n *Motivo del faltante:* ${Helpers.esc(datos.motivoFaltante)}\n`;
+    }
+
+    if (datos.creditosPendientes > 0) {
+      msg += `\n *Créditos pendientes:* ${datos.creditosPendientes} (${fmt(datos.totalCreditos)})\n`;
+    }
+
+    msg += `\n ${new Date().toLocaleString('es-DO', { dateStyle: 'short', timeStyle: 'short' })}`;
+
+    const url = `https://api.telegram.org/bot${TOKEN}/sendMessage`;
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: CHAT_ID,
+          text: msg,
+          parse_mode: 'Markdown',
+          disable_web_page_preview: true
+        })
+      });
+
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        console.warn('[Telegram] Error al enviar:', err);
+        Toast.show('Cierre registrado. No se pudo enviar a Telegram.', 'warn');
+      }
+    } catch (e) {
+      console.warn('[Telegram] Error de red:', e.message);
+      Toast.show('Cierre registrado. Sin conexión a Telegram.', 'warn');
+    }
   }
 };
