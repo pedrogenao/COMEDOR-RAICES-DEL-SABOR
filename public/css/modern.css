@@ -1028,3 +1028,249 @@ thead th.col-actions { text-align: right; }
   #peInfo { font-size: 12.5px; padding: 10px 12px; }
   .modal-body #peMonto { font-size: 20px !important; height: 52px; }
 }
+
+
+/* ═══════════════════════════════════════════════════════════════════
+   CUADRE DE CAJA — Vista profesional con pestañas y KPIs
+   Aplica a CajaModule.cuadre() y sus variantes
+   ═══════════════════════════════════════════════════════════════════ */
+
+/* ── Cabecera con pestañas (Por fecha / Por usuario / TOP) ───── */
+.cuadre-tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  margin-bottom: 18px;
+}
+.cuadre-tab {
+  padding: 8px 16px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-2);
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background .14s, color .14s;
+  white-space: nowrap;
+}
+.cuadre-tab:hover { color: var(--navy); background: rgba(44, 92, 143, .06); }
+.cuadre-tab.active {
+  background: #fff;
+  color: var(--navy);
+  box-shadow: 0 1px 2px rgba(16, 35, 56, .08), 0 2px 6px rgba(16, 35, 56, .04);
+}
+
+/* ── KPIs del cuadre (más compactos que los globales) ──────── */
+.cuadre-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.cuadre-kpi {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 16px;
+  position: relative;
+  overflow: hidden;
+}
+.cuadre-kpi .ck-label {
+  font-size: 9.5px;
+  letter-spacing: .13em;
+  text-transform: uppercase;
+  color: var(--faint);
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+.cuadre-kpi .ck-value {
+  font-size: 20px;
+  font-weight: 650;
+  color: var(--navy);
+  letter-spacing: -.025em;
+  line-height: 1.15;
+  word-break: break-word;
+}
+.cuadre-kpi .ck-sub {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 4px;
+  line-height: 1.4;
+}
+.cuadre-kpi.is-top::before {
+  content: '';
+  position: absolute;
+  left: 0; top: 0; bottom: 0;
+  width: 3px;
+  background: var(--accent);
+}
+.cuadre-kpi.is-top .ck-value { color: var(--accent-dark); }
+
+/* ── Barra de filtros (fecha, usuario, búsqueda) ────────────── */
+.cuadre-filters {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  padding: 14px 18px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
+}
+.cuadre-filters .field {
+  margin: 0;
+  min-width: 160px;
+  flex: 0 1 auto;
+}
+.cuadre-filters .field label {
+  font-size: 10.5px;
+  margin-bottom: 4px;
+}
+.cuadre-filters .field input,
+.cuadre-filters .field select {
+  padding: 8px 11px;
+  font-size: 13px;
+  min-height: 38px;
+}
+.cuadre-filters .btn {
+  min-height: 38px;
+  padding: 8px 14px;
+  font-size: 12.5px;
+}
+
+/* ── Tabla de cierres con diferencias destacadas ─────────────── */
+.cuadre-table td.diff-ok {
+  color: var(--ok);
+  font-weight: 650;
+}
+.cuadre-table td.diff-bad {
+  color: var(--danger);
+  font-weight: 650;
+}
+.cuadre-table tr.is-current td {
+  background: #FBFCFE;
+  font-weight: 600;
+}
+
+/* ── Ranking TOP (productos / usuarios) ───────────────────────── */
+.cuadre-rank {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cuadre-rank-row {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  transition: border-color .14s, box-shadow .14s;
+}
+.cuadre-rank-row:hover {
+  border-color: var(--line-strong);
+  box-shadow: 0 2px 8px rgba(16, 35, 56, .05);
+}
+.cuadre-rank-row.is-first {
+  border-color: var(--accent);
+  background: linear-gradient(180deg, #fff 0%, var(--accent-soft) 100%);
+}
+.cuadre-rank-pos {
+  width: 26px; height: 26px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.cuadre-rank-row.is-first .cuadre-rank-pos {
+  background: var(--accent);
+  color: #fff;
+}
+.cuadre-rank-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--navy);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cuadre-rank-amount {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--navy);
+  white-space: nowrap;
+}
+.cuadre-rank-qty {
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* ── Estado vacío ─────────────────────────────────────────────── */
+.cuadre-empty {
+  text-align: center;
+  padding: 44px 20px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.cuadre-empty .ic {
+  font-size: 32px;
+  display: block;
+  margin-bottom: 10px;
+  opacity: .35;
+}
+
+/* ══════════════ RESPONSIVE ══════════════ */
+@media (max-width: 880px) {
+  .cuadre-tabs {
+    display: flex;
+    width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .cuadre-tabs::-webkit-scrollbar { display: none; }
+  .cuadre-tab {
+    flex-shrink: 0;
+    padding: 10px 14px;
+    font-size: 12.5px;
+  }
+  .cuadre-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .cuadre-kpi {
+    padding: 12px 13px;
+  }
+  .cuadre-kpi .ck-value { font-size: 17px; }
+  .cuadre-filters {
+    padding: 12px 14px;
+    gap: 8px;
+  }
+  .cuadre-filters .field { min-width: 0; flex: 1 1 calc(50% - 4px); }
+  .cuadre-filters .btn { flex: 1 1 100%; }
+
+  .cuadre-rank-row {
+    grid-template-columns: 28px minmax(0, 1fr) auto;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+  .cuadre-rank-qty { display: none; }
+}
+
+@media (max-width: 560px) {
+  .cuadre-kpis { grid-template-columns: 1fr; }
+  .cuadre-kpi .ck-value { font-size: 18px; }
+  .cuadre-filters .field { flex: 1 1 100%; }
+  .cuadre-rank-row { grid-template-columns: 24px minmax(0, 1fr) auto; }
+  .cuadre-rank-pos { width: 22px; height: 22px; font-size: 10.5px; }
+}
