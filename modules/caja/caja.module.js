@@ -545,7 +545,7 @@ const CajaModule = {
   // Configuración → Notificaciones por Telegram (se guardan en DB 'empresa').
   // =====================================================================
   // Envío genérico de un mensaje de texto (HTML) al chat configurado. No bloquea ni lanza errores.
-  async enviarTelegramTexto(html) {
+  async enviarTelegramTexto(html, etiqueta = 'Pago registrado') {
     const empresa = DB.get('empresa') || {};
     const TOKEN   = (empresa.telegramToken || '').trim();
     const CHAT_ID = (empresa.telegramChatId || '').trim();
@@ -561,91 +561,119 @@ const CajaModule = {
       });
       if (!res.ok) {
         console.warn('[Telegram] Error al enviar:', await res.json().catch(() => ({})));
-        Toast.show('Pago registrado. No se pudo enviar a Telegram.', 'warn');
+        Toast.show(`${etiqueta}. No se pudo enviar a Telegram.`, 'warn');
         return false;
       }
       return true;
     } catch (e) {
       console.warn('[Telegram] Error de red:', e.message);
-      Toast.show('Pago registrado. Sin conexión a Telegram.', 'warn');
+      Toast.show(`${etiqueta}. Sin conexión a Telegram.`, 'warn');
       return false;
     }
   },
 
+  // Desglose completo del día para el cierre: TODO lo que entró y salió (efectivo, transferencia, tarjeta).
+  _desgloseCierre(username) {
+    const hoy = (x) => Helpers.isToday(x.fecha);
+    const mios = (x) => x.usuario === username;
+    const suma = (l) => l.reduce((a, x) => a + (Number(x.monto ?? x.total) || 0), 0);
+    const porMetodo = (l, m) => l.filter(x => x.metodo === m);
+
+    const facturas = (DB.get('facturas') || []).filter(f => mios(f) && hoy(f) && !f.anulada);
+    const abonos   = (DB.get('abonos') || []).filter(a => mios(a) && hoy(a));
+    const gastos   = (DB.get('gastos') || []).filter(g => mios(g) && hoy(g));
+    const pagosSup = (DB.get('pagosSuplidores') || []).filter(p => mios(p) && hoy(p));
+
+    const metodos = ['efectivo', 'transferencia', 'tarjeta'];
+    const entradas = {}, salidas = {};
+    metodos.forEach(m => {
+      entradas[m] = suma(porMetodo(facturas, m)) + suma(porMetodo(abonos, m));
+      salidas[m]  = suma(porMetodo(gastos, m)) + suma(porMetodo(pagosSup, m));
+    });
+    return {
+      facturas, abonos, gastos, pagosSup, entradas, salidas,
+      ventas: Object.fromEntries([...metodos, 'credito'].map(m => [m, suma(porMetodo(facturas, m))])),
+      abonosPorMetodo: Object.fromEntries(metodos.map(m => [m, suma(porMetodo(abonos, m))])),
+      totalEntradas: metodos.reduce((a, m) => a + entradas[m], 0),
+      totalSalidas:  metodos.reduce((a, m) => a + salidas[m], 0)
+    };
+  },
+
   async enviarTelegram(datos) {
-    const empresa = DB.get('empresa') || {};
-    const TOKEN   = (empresa.telegramToken || '').trim();
-    const CHAT_ID = (empresa.telegramChatId || '').trim();
-
-    if (!TOKEN || !CHAT_ID) {
-      console.warn('[Telegram] No configurado (Configuración → Notificaciones por Telegram).');
-      return;
-    }
-
-    const fmt = (n) => Helpers.fmt(Number(n) || 0);
+    const e   = Helpers.esc;
+    const fmt = (n) => e(Helpers.fmt(Number(n) || 0));
+    const d   = datos.desglose || this._desgloseCierre(AuthService.session()?.username);
+    const lbl = { efectivo: '💵 Efectivo', transferencia: '🏦 Transferencia', tarjeta: '💳 Tarjeta' };
+    const metodos = ['efectivo', 'transferencia', 'tarjeta'];
 
     const fechaApertura = datos.fechaApertura
       ? new Date(datos.fechaApertura).toLocaleString('es-DO', { dateStyle: 'short', timeStyle: 'short' })
       : '—';
-
     const estadoTexto = {
-      exacto:   ' Sin faltante',
-      faltante: ` Falta dinero: ${fmt(Math.abs(datos.diferencia))}`,
-      sobrante: ` Dinero de más: ${fmt(datos.diferencia)}`
+      exacto:   '✅ Sin faltante',
+      faltante: `⚠️ Falta dinero: ${fmt(Math.abs(datos.diferencia))}`,
+      sobrante: `⚠️ Dinero de más: ${fmt(datos.diferencia)}`
     }[datos.estado] || '—';
 
-    let msg = '';
-    msg += ` *CIERRE DE CAJA*\n`;
-    msg += `\n`;
-    msg += ` *Cajera:* ${Helpers.esc(datos.usuario || AuthService.session()?.name || '—')}\n`;
-    msg += ` *Apertura:* ${fechaApertura}\n`;
-    msg += ` *Fondo inicial:* ${fmt(datos.fondoInicial)}\n`;
-    msg += ` *Ventas del día:* ${fmt(datos.totalVendidoHoy)}\n`;
-    msg += ` *Efectivo esperado en caja:* ${fmt(datos.efectivoEsperado)}\n`;
+    let m = '';
+    m += `🧾 <b>CIERRE DE CAJA</b>\n\n`;
+    m += `👤 <b>Cajera:</b> ${e(datos.usuario || AuthService.session()?.name || '—')}\n`;
+    m += `🕐 <b>Apertura:</b> ${e(fechaApertura)}\n`;
+    m += `💰 <b>Fondo inicial:</b> ${fmt(datos.fondoInicial)}\n`;
 
-    if (datos.totalGastosEfectivo > 0) {
-      msg += ` *Pagos de servicio:* −${fmt(datos.totalGastosEfectivo)}\n`;
+    // ---------- ENTRADAS ----------
+    m += `\n📥 <b>ENTRADAS DEL DÍA</b>\n`;
+    m += `🛒 <b>Ventas del día:</b> ${fmt(datos.totalVendidoHoy)}\n`;
+    metodos.forEach(k => { m += `   ${lbl[k]}: ${fmt(d.ventas[k])}\n`; });
+    m += `   📒 Crédito (aún no entra dinero): ${fmt(d.ventas.credito)}\n`;
+    if (d.abonos.length) {
+      m += `🤝 <b>Abonos a crédito:</b> ${fmt(metodos.reduce((a, k) => a + d.abonosPorMetodo[k], 0))}\n`;
+      metodos.filter(k => d.abonosPorMetodo[k] > 0).forEach(k => { m += `   ${lbl[k]}: ${fmt(d.abonosPorMetodo[k])}\n`; });
     }
-    if (datos.totalPagosSuplidoresEfectivo > 0) {
-      msg += ` *Pagos a suplidores:* −${fmt(datos.totalPagosSuplidoresEfectivo)}\n`;
+    m += `➕ <b>Total que entró:</b> ${fmt(d.totalEntradas)}\n`;
+
+    // ---------- SALIDAS ----------
+    m += `\n📤 <b>SALIDAS DEL DÍA</b>\n`;
+    if (d.pagosSup.length) {
+      m += `🏭 <b>Pagos a suplidores:</b> ${fmt(d.pagosSup.reduce((a, p) => a + p.monto, 0))}\n`;
+      d.pagosSup.forEach(p => { m += `   • ${e(p.proveedorNombre)} (Fact. ${e(p.facturaNumero || '—')}) — ${e(Helpers.cap(p.metodo))}: ${fmt(p.monto)}\n`; });
+    } else {
+      m += `🏭 <b>Pagos a suplidores:</b> ${fmt(0)}\n`;
     }
-
-    msg += `\n`;
-    msg += ` *Total contado:* ${fmt(datos.saldoFinal)}\n`;
-    msg += ` *Diferencia:* ${datos.diferencia > 0 ? '+' : ''}${fmt(datos.diferencia)}\n`;
-    msg += `${estadoTexto}\n`;
-
-    if (datos.motivoFaltante) {
-      msg += `\n *Motivo del faltante:* ${Helpers.esc(datos.motivoFaltante)}\n`;
+    if (d.gastos.length) {
+      m += `🔌 <b>Pagos de servicio / gastos:</b> ${fmt(d.gastos.reduce((a, g) => a + g.monto, 0))}\n`;
+      d.gastos.forEach(g => { m += `   • ${e(g.categoria || '')}: ${e(g.concepto)} — ${e(Helpers.cap(g.metodo))}: ${fmt(g.monto)}\n`; });
+    } else {
+      m += `🔌 <b>Pagos de servicio / gastos:</b> ${fmt(0)}\n`;
     }
+    m += `➖ <b>Total que salió:</b> ${fmt(d.totalSalidas)}\n`;
 
+    // ---------- BALANCE POR MÉTODO ----------
+    m += `\n⚖️ <b>BALANCE POR MÉTODO</b> (entró − salió)\n`;
+    metodos.forEach(k => { m += `${lbl[k]}: ${fmt(d.entradas[k])} − ${fmt(d.salidas[k])} = <b>${fmt(d.entradas[k] - d.salidas[k])}</b>\n`; });
+    m += `📊 <b>Neto del día:</b> ${fmt(d.totalEntradas - d.totalSalidas)}\n`;
+
+    // ---------- CUADRE DE CAJA ----------
+    m += `\n🗃️ <b>CUADRE DE CAJA (efectivo)</b>\n`;
+    m += `Efectivo esperado: ${fmt(datos.efectivoEsperado)}\n`;
+    m += `Total contado: ${fmt(datos.saldoFinal)}\n`;
+    m += `Diferencia: ${datos.diferencia > 0 ? '+' : ''}${fmt(datos.diferencia)}\n`;
+    m += `${estadoTexto}\n`;
+    if (datos.motivoFaltante) m += `\n📝 <b>Motivo del faltante:</b> ${e(datos.motivoFaltante)}\n`;
     if (datos.creditosPendientes > 0) {
-      msg += `\n *Créditos pendientes:* ${datos.creditosPendientes} (${fmt(datos.totalCreditos)})\n`;
+      m += `\n📒 <b>Créditos pendientes:</b> ${datos.creditosPendientes} (${fmt(datos.totalCreditos)})\n`;
     }
+    m += `\n🕒 ${e(new Date().toLocaleString('es-DO', { dateStyle: 'short', timeStyle: 'short' }))}`;
 
-    msg += `\n ${new Date().toLocaleString('es-DO', { dateStyle: 'short', timeStyle: 'short' })}`;
-
-    const url = `https://api.telegram.org/bot${TOKEN}/sendMessage`;
-    try {
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          chat_id: CHAT_ID,
-          text: msg,
-          parse_mode: 'Markdown',
-          disable_web_page_preview: true
-        })
-      });
-
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        console.warn('[Telegram] Error al enviar:', err);
-        Toast.show('Cierre registrado. No se pudo enviar a Telegram.', 'warn');
-      }
-    } catch (e) {
-      console.warn('[Telegram] Error de red:', e.message);
-      Toast.show('Cierre registrado. Sin conexión a Telegram.', 'warn');
+    // Telegram limita a 4096 caracteres: si se pasa, se parte en dos mensajes.
+    const partes = [];
+    let resto = m;
+    while (resto.length > 3800) {
+      let corte = resto.lastIndexOf('\n', 3800);
+      if (corte < 1000) corte = 3800;
+      partes.push(resto.slice(0, corte)); resto = resto.slice(corte);
     }
+    partes.push(resto);
+    for (const t of partes) await this.enviarTelegramTexto(t, 'Cierre registrado');
   }
 };
