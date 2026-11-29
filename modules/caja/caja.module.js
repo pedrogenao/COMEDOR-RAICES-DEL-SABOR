@@ -603,67 +603,67 @@ const CajaModule = {
     const e   = Helpers.esc;
     const fmt = (n) => e(Helpers.fmt(Number(n) || 0));
     const d   = datos.desglose || this._desgloseCierre(AuthService.session()?.username);
-    const lbl = { efectivo: '💵 Efectivo', transferencia: '🏦 Transferencia', tarjeta: '💳 Tarjeta' };
+    const lbl = { efectivo: ' Efectivo', transferencia: ' Transferencia', tarjeta: ' Tarjeta' };
     const metodos = ['efectivo', 'transferencia', 'tarjeta'];
 
     const fechaApertura = datos.fechaApertura
       ? new Date(datos.fechaApertura).toLocaleString('es-DO', { dateStyle: 'short', timeStyle: 'short' })
       : '—';
     const estadoTexto = {
-      exacto:   '✅ Sin faltante',
-      faltante: `⚠️ Falta dinero: ${fmt(Math.abs(datos.diferencia))}`,
-      sobrante: `⚠️ Dinero de más: ${fmt(datos.diferencia)}`
+      exacto:   ' Sin faltante',
+      faltante: ` Falta dinero: ${fmt(Math.abs(datos.diferencia))}`,
+      sobrante: ` Dinero de más: ${fmt(datos.diferencia)}`
     }[datos.estado] || '—';
 
     let m = '';
-    m += `🧾 <b>CIERRE DE CAJA</b>\n\n`;
-    m += `👤 <b>Cajera:</b> ${e(datos.usuario || AuthService.session()?.name || '—')}\n`;
-    m += `🕐 <b>Apertura:</b> ${e(fechaApertura)}\n`;
-    m += `💰 <b>Fondo inicial:</b> ${fmt(datos.fondoInicial)}\n`;
+    m += ` <b>CIERRE DE CAJA</b>\n\n`;
+    m += ` <b>Cajera:</b> ${e(datos.usuario || AuthService.session()?.name || '—')}\n`;
+    m += ` <b>Apertura:</b> ${e(fechaApertura)}\n`;
+    m += ` <b>Fondo inicial:</b> ${fmt(datos.fondoInicial)}\n`;
 
     // ---------- ENTRADAS ----------
-    m += `\n📥 <b>ENTRADAS DEL DÍA</b>\n`;
-    m += `🛒 <b>Ventas del día:</b> ${fmt(datos.totalVendidoHoy)}\n`;
+    m += `\n <b>ENTRADAS DEL DÍA</b>\n`;
+    m += ` <b>Ventas del día:</b> ${fmt(datos.totalVendidoHoy)}\n`;
     metodos.forEach(k => { m += `   ${lbl[k]}: ${fmt(d.ventas[k])}\n`; });
-    m += `   📒 Crédito (aún no entra dinero): ${fmt(d.ventas.credito)}\n`;
+    m += `    Crédito (aún no entra dinero): ${fmt(d.ventas.credito)}\n`;
     if (d.abonos.length) {
-      m += `🤝 <b>Abonos a crédito:</b> ${fmt(metodos.reduce((a, k) => a + d.abonosPorMetodo[k], 0))}\n`;
+      m += ` <b>Abonos a crédito:</b> ${fmt(metodos.reduce((a, k) => a + d.abonosPorMetodo[k], 0))}\n`;
       metodos.filter(k => d.abonosPorMetodo[k] > 0).forEach(k => { m += `   ${lbl[k]}: ${fmt(d.abonosPorMetodo[k])}\n`; });
     }
     m += `➕ <b>Total que entró:</b> ${fmt(d.totalEntradas)}\n`;
 
     // ---------- SALIDAS ----------
-    m += `\n📤 <b>SALIDAS DEL DÍA</b>\n`;
+    m += `\n <b>SALIDAS DEL DÍA</b>\n`;
     if (d.pagosSup.length) {
-      m += `🏭 <b>Pagos a suplidores:</b> ${fmt(d.pagosSup.reduce((a, p) => a + p.monto, 0))}\n`;
+      m += ` <b>Pagos a suplidores:</b> ${fmt(d.pagosSup.reduce((a, p) => a + p.monto, 0))}\n`;
       d.pagosSup.forEach(p => { m += `   • ${e(p.proveedorNombre)} (Fact. ${e(p.facturaNumero || '—')}) — ${e(Helpers.cap(p.metodo))}: ${fmt(p.monto)}\n`; });
     } else {
-      m += `🏭 <b>Pagos a suplidores:</b> ${fmt(0)}\n`;
+      m += ` <b>Pagos a suplidores:</b> ${fmt(0)}\n`;
     }
     if (d.gastos.length) {
       m += `🔌 <b>Pagos de servicio / gastos:</b> ${fmt(d.gastos.reduce((a, g) => a + g.monto, 0))}\n`;
       d.gastos.forEach(g => { m += `   • ${e(g.categoria || '')}: ${e(g.concepto)} — ${e(Helpers.cap(g.metodo))}: ${fmt(g.monto)}\n`; });
     } else {
-      m += `🔌 <b>Pagos de servicio / gastos:</b> ${fmt(0)}\n`;
+      m += ` <b>Pagos de servicio / gastos:</b> ${fmt(0)}\n`;
     }
     m += `➖ <b>Total que salió:</b> ${fmt(d.totalSalidas)}\n`;
 
     // ---------- BALANCE POR MÉTODO ----------
-    m += `\n⚖️ <b>BALANCE POR MÉTODO</b> (entró − salió)\n`;
+    m += `\n <b>BALANCE POR MÉTODO</b> (entró − salió)\n`;
     metodos.forEach(k => { m += `${lbl[k]}: ${fmt(d.entradas[k])} − ${fmt(d.salidas[k])} = <b>${fmt(d.entradas[k] - d.salidas[k])}</b>\n`; });
-    m += `📊 <b>Neto del día:</b> ${fmt(d.totalEntradas - d.totalSalidas)}\n`;
+    m += ` <b>Neto del día:</b> ${fmt(d.totalEntradas - d.totalSalidas)}\n`;
 
     // ---------- CUADRE DE CAJA ----------
-    m += `\n🗃️ <b>CUADRE DE CAJA (efectivo)</b>\n`;
+    m += `\n <b>CUADRE DE CAJA (efectivo)</b>\n`;
     m += `Efectivo esperado: ${fmt(datos.efectivoEsperado)}\n`;
     m += `Total contado: ${fmt(datos.saldoFinal)}\n`;
     m += `Diferencia: ${datos.diferencia > 0 ? '+' : ''}${fmt(datos.diferencia)}\n`;
     m += `${estadoTexto}\n`;
-    if (datos.motivoFaltante) m += `\n📝 <b>Motivo del faltante:</b> ${e(datos.motivoFaltante)}\n`;
+    if (datos.motivoFaltante) m += `\n <b>Motivo del faltante:</b> ${e(datos.motivoFaltante)}\n`;
     if (datos.creditosPendientes > 0) {
-      m += `\n📒 <b>Créditos pendientes:</b> ${datos.creditosPendientes} (${fmt(datos.totalCreditos)})\n`;
+      m += `\n <b>Créditos pendientes:</b> ${datos.creditosPendientes} (${fmt(datos.totalCreditos)})\n`;
     }
-    m += `\n🕒 ${e(new Date().toLocaleString('es-DO', { dateStyle: 'short', timeStyle: 'short' }))}`;
+    m += `\n ${e(new Date().toLocaleString('es-DO', { dateStyle: 'short', timeStyle: 'short' }))}`;
 
     // Telegram limita a 4096 caracteres: si se pasa, se parte en dos mensajes.
     const partes = [];
