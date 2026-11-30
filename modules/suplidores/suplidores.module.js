@@ -1,7 +1,7 @@
 /* =====================================================================
    MÓDULO: SUPLIDORES - Pago de facturas a proveedores/suplidores
    MEJORAS v2 (mantenidas):
-   - Detección de duplicados por ID + número + proveedor + fecha
+   - Detección de duplicados: mismo proveedor + mismo número + mismo importe + mismo día
    - Admin puede editar y eliminar facturas aunque estén pagadas
    - Al eliminar una factura pagada se revierte el movimiento contable
    - Al editar una factura pagada se registra el ajuste contable
@@ -299,6 +299,18 @@ const SuplidoresModule = {
   // =====================================================================
   // SAVE FACTURA (CREAR O EDITAR)
   // =====================================================================
+  // Duplicado SOLO si coinciden: mismo proveedor + mismo número + mismo importe + misma fecha
+  _buscarDuplicado(facturas, { idExcluir, proveedorId, numero, monto, fecha }) {
+    const dia = String(fecha || '').slice(0, 10);
+    return facturas.find(x =>
+      x.id !== idExcluir &&
+      x.proveedorId === proveedorId &&
+      String(x.numero || '').trim().toLowerCase() === numero.trim().toLowerCase() &&
+      Math.abs((x.monto || 0) - monto) < 0.005 &&
+      String(x.fecha || '').slice(0, 10) === dia
+    );
+  },
+
   saveFactura(id) {
     if (!AuthService.tiene('suplidores.guardar')) return Toast.show('No tienes permiso para crear o editar facturas de suplidores.', 'err');
     const proveedorId = parseInt(document.getElementById('fsProveedor').value);
@@ -325,18 +337,12 @@ const SuplidoresModule = {
         return Toast.show('No tienes permiso para editar una factura ya pagada.', 'err');
       }
 
-      if (numero) {
-        const dup = facturas.find(x =>
-          x.id !== id &&
-          x.numero.toLowerCase() === numero.toLowerCase() &&
-          x.proveedorId === proveedorId
+      const dup = SuplidoresModule._buscarDuplicado(facturas, { idExcluir: id, proveedorId, numero, monto, fecha });
+      if (dup) {
+        return Toast.show(
+          `Ya existe la factura "${dup.numero}" de ${dup.proveedorNombre} del mismo día (${Helpers.fmtDate(dup.fecha)}) con el mismo importe.`,
+          'warn'
         );
-        if (dup) {
-          return Toast.show(
-            `Ya existe la factura "${dup.numero}" de ${dup.proveedorNombre} (${Helpers.fmtDate(dup.fecha)}) con ese número. Verifica el número de referencia.`,
-            'warn'
-          );
-        }
       }
 
       const montoAnterior = f.monto;
@@ -388,18 +394,12 @@ const SuplidoresModule = {
       const newId      = DB.nextSeq('compraSuplidor');
       const numeroFact = numero || ('SUP-' + String(newId).padStart(4, '0'));
 
-      if (numero) {
-        const dup = facturas.find(x =>
-          x.numero.toLowerCase() === numero.toLowerCase() &&
-          x.proveedorId === proveedorId
+      const dup = SuplidoresModule._buscarDuplicado(facturas, { idExcluir: null, proveedorId, numero, monto, fecha });
+      if (dup) {
+        return Toast.show(
+          `Ya existe la factura "${dup.numero}" de ${dup.proveedorNombre} del mismo día (${Helpers.fmtDate(dup.fecha)}) con el mismo importe.`,
+          'warn'
         );
-        if (dup) {
-          return Toast.show(
-            `Ya existe la factura "${dup.numero}" de ${dup.proveedorNombre} registrada el ${Helpers.fmtDate(dup.fecha)}. ` +
-            `Si es una factura diferente, usa otro número de referencia.`,
-            'warn'
-          );
-        }
       }
 
       facturas.push({
