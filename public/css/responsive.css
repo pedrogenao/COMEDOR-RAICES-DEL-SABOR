@@ -205,7 +205,7 @@ thead th.col-actions { text-align: right; }
   .kpis { grid-template-columns: 1fr 1fr; }
   .kpi .value { font-size: 18px; }
   .topbar h2 { font-size: 15px; }
-  #adminPinBadge { display: none !important; }
+  #adminPinBadge { font-size: 10.5px !important; padding: 5px 8px !important; letter-spacing: .3px; }
   .auth-card { padding: 28px 20px 24px; border-radius: 16px; }
   .bill-count-grid { grid-template-columns: 1fr; }
   .prod-card .pname { font-size: 12.5px; min-height: 30px; }

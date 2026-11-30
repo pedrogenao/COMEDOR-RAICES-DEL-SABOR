@@ -809,7 +809,7 @@ thead th.col-actions { text-align: right; }
   .clock { display: none; }
   .top-user { display: inline-flex; }
   .topbar-right { gap: 8px; }
-  #adminPinBadge { display: none !important; }
+  #adminPinBadge { font-size: 11px !important; padding: 5px 9px !important; }  /* el PIN del admin también se ve en el celular */
 
   .content { padding: 16px 13px calc(96px + var(--safe-b)); }
 
