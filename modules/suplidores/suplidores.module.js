@@ -649,18 +649,18 @@ const SuplidoresModule = {
     Toast.show(` Pago registrado — ${f.estado === 'pagada' ? 'Factura completamente pagada.' : `Saldo restante: ${Helpers.fmt(f.saldo)}`}`);
     App.refresh();
 
-    // 📤 Notificar por Telegram (async, no bloquea)
+    //  Notificar por Telegram (async, no bloquea)
     const e = Helpers.esc;
     CajaModule.enviarTelegramTexto(
-      `🏭 <b>PAGO A SUPLIDOR</b>\n\n` +
-      `🏢 <b>Proveedor:</b> ${e(f.proveedorNombre)}\n` +
-      `🧾 <b>Factura / Ref:</b> ${e(f.numero)}\n` +
-      (f.concepto ? `📌 <b>Concepto:</b> ${e(f.concepto)}\n` : '') +
-      `💵 <b>Monto pagado:</b> ${e(Helpers.fmt(monto))}\n` +
-      `💳 <b>Método:</b> ${e(Helpers.cap(metodo))}\n` +
-      (f.estado === 'pagada' ? `✅ <b>Factura completamente pagada</b>\n` : `⏳ <b>Saldo pendiente:</b> ${e(Helpers.fmt(f.saldo))}\n`) +
-      `👤 <b>Registrado por:</b> ${e(session ? (session.name || session.username) : 'sistema')}\n\n` +
-      `🕒 ${e(new Date().toLocaleString('es-DO', { dateStyle: 'short', timeStyle: 'short' }))}`
+      ` <b>PAGO A SUPLIDOR</b>\n\n` +
+      ` <b>Proveedor:</b> ${e(f.proveedorNombre)}\n` +
+      ` <b>Factura / Ref:</b> ${e(f.numero)}\n` +
+      (f.concepto ? ` <b>Concepto:</b> ${e(f.concepto)}\n` : '') +
+      ` <b>Monto pagado:</b> ${e(Helpers.fmt(monto))}\n` +
+      ` <b>Método:</b> ${e(Helpers.cap(metodo))}\n` +
+      (f.estado === 'pagada' ? ` <b>Factura completamente pagada</b>\n` : ` <b>Saldo pendiente:</b> ${e(Helpers.fmt(f.saldo))}\n`) +
+      ` <b>Registrado por:</b> ${e(session ? (session.name || session.username) : 'sistema')}\n\n` +
+      ` ${e(new Date().toLocaleString('es-DO', { dateStyle: 'short', timeStyle: 'short' }))}`
     );
   }
 };
