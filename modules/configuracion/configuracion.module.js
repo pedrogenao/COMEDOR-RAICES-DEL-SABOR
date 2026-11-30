@@ -385,7 +385,7 @@ const ConfiguracionModule = {
     const r = await Security.api('tg_set', { token, chatId });
     if (!r.ok) return Toast.show(r.msg || 'No se pudo guardar Telegram.', 'err');
     document.getElementById('cfgTgToken').value = '';
-    Toast.show(r.webhook ? 'Telegram guardado. El botón de desbloqueo quedó activo.' : 'Telegram guardado.');
+    Toast.show(r.webhook ? 'Telegram guardado. El botón de desbloqueo quedó activo.' : 'Telegram guardado, pero el botón Desbloquear NO quedó activo (usa «Enviar prueba» para ver el motivo).', r.webhook ? 'ok' : 'warn');
     AuditoriasModule.registrar('Telegram configurado', { chatId }, 'configuracion');
     this.cargarSeguridad();
   },
@@ -393,7 +393,8 @@ const ConfiguracionModule = {
   async probarTelegram() {
     if (!AuthService.isAdmin()) return;
     const r = await Security.api('tg_test');
-    Toast.show(r.ok ? 'Mensaje de prueba enviado a Telegram.' : (r.msg || 'No se pudo enviar.'), r.ok ? 'ok' : 'err');
+    if (r.ok && r.webhook === false) return Toast.show('Prueba enviada, pero el botón Desbloquear NO está activo: ' + (r.webhookError || 'revisa la función en Supabase.'), 'warn');
+    Toast.show(r.ok ? 'Mensaje de prueba enviado. Botón Desbloquear activo.' : (r.msg || 'No se pudo enviar.'), r.ok ? 'ok' : 'err');
   },
 
   guardarCotizacion() {
