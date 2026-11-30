@@ -1,6 +1,6 @@
 /* Service worker mínimo: red primero, caché como respaldo (para abrir la app aunque la red falle).
    Solo toca peticiones GET del mismo origen; Supabase nunca se cachea. */
-const CACHE = 'mcs-v20';
+const CACHE = 'mcs-v21';
 self.addEventListener('install', e => { self.skipWaiting(); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
