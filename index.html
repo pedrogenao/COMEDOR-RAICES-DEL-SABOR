@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://oukyavtsoedhybuyimxb.supabase.co wss://oukyavtsoedhybuyimxb.supabase.co; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="theme-color" content="#14243B">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Cibao Sur">
+  <meta name="description" content="Sistema de gestión comercial del Minimarket Cibao Sur: ventas, inventario, caja y control de accesos por usuario.">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/svg+xml" href="public/img/icon.svg">
+  <link rel="apple-touch-icon" href="public/img/icon.svg">
+  <title>Minimarket Cibao Sur · Sistema de Gestión</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="public/css/styles.css?v=20">
+  <link rel="stylesheet" href="public/css/responsive.css?v=20">
+  <link rel="stylesheet" href="public/css/modern.css?v=20">
+</head>
+<body>
+
+  <!-- ===================== TOASTS ===================== -->
+  <div class="toast-wrap" id="toastWrap"></div>
+
+  <!-- ===================== PANTALLA DE ACCESO ===================== -->
+  <div class="auth-screen" id="authScreen">
+    <div class="auth-card">
+      <div class="brand">
+        <div class="brand-mark">MC</div>
+        <h1>Minimarket <span>Cibao Sur</span></h1>
+        <p>Sistema de gestión comercial</p>
+      </div>
+
+      <form id="loginForm" onsubmit="return false;">
+        <div class="field"><label>Usuario</label><input id="loginUser" placeholder="usuario" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="60"></div>
+        <div class="field"><label>Contraseña</label><input id="loginPass" type="password" placeholder="••••••••" autocomplete="current-password" maxlength="200"></div>
+        <button class="btn btn-primary btn-block" id="loginBtn" onclick="App.login()">Iniciar sesión</button>
+        <div class="auth-msg" id="loginMsg"></div>
+        <div class="auth-switch hidden" id="setupLink"><b onclick="App.showRegister()">Crear cuenta de administrador (primer uso)</b></div>
+      </form>
+
+      <form id="registerForm" class="hidden" onsubmit="return false;">
+        <div class="field"><label>Nombre completo</label><input id="regName" placeholder="Nombre y apellido"></div>
+        <div class="field"><label>Usuario</label><input id="regUser" placeholder="usuario"></div>
+        <div class="field"><label>Contraseña</label><input id="regPass" type="password" placeholder="Mínimo 8 caracteres"></div>
+        <div class="field"><label>Confirmar contraseña</label><input id="regPass2" type="password" placeholder="Repite la contraseña"></div>
+        <button class="btn btn-primary btn-block" onclick="App.register()">Crear administrador</button>
+        <div class="auth-msg" id="regMsg"></div>
+        <div class="auth-switch">¿Ya tienes una cuenta<b onclick="App.showLogin()">Inicia sesión</b></div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ===================== ARMAZÓN DE LA APP ===================== -->
+  <div class="app" id="appShell">
+    <div id="sideBackdrop" onclick="Responsive.closeMenu()"></div>
+
+    <aside class="sidebar" id="sidebar">
+      <div class="side-brand">
+        <div class="mark">MC</div>
+        <div class="txt"><b>Cibao Sur</b><span>SISTEMA DE GESTIÓN</span></div>
+      </div>
+
+      <nav class="side-nav" id="sideNav" aria-label="Módulos del sistema"></nav>
+
+      <div class="side-foot">
+        <button class="side-user" type="button" onclick="App.showMiAcceso()" title="Ver mi acceso y mis permisos">
+          <span class="av" id="sideAvatar">A</span>
+          <span class="who"><b id="sideUserName">Usuario</b><span id="sideUserRole">rol</span></span>
+          <span class="chev">›</span>
+        </button>
+        <button class="btn-logout" type="button" onclick="App.logout()" title="Cerrar sesión">
+          <span aria-hidden="true">⏻</span><span>Cerrar sesión</span>
+        </button>
+      </div>
+    </aside>
+
+    <div class="main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="menu-toggle" type="button" aria-label="Abrir menú" onclick="Responsive.toggleMenu()">☰</button>
+          <div class="topbar-titles">
+            <h2 id="pageTitle">Panel principal</h2>
+            <div class="crumb" id="pageCrumb">Inicio</div>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <span id="cajaStatus" class="status-chip"></span>
+          <span id="adminPinBadge" class="hidden" onclick="App.showAdminPin()" title="PIN de seguridad para editar o anular ventas (solo administrador)"></span>
+          <span class="clock" id="clockNow"></span>
+          <button class="top-user" type="button" id="topAvatar" onclick="App.showMiAcceso()" title="Mi acceso">A</button>
+        </div>
+      </header>
+
+      <main class="content" id="content"></main>
+    </div>
+  </div>
+
+  <!-- ===================== NAVEGACIÓN INFERIOR (MÓVIL) ===================== -->
+  <nav class="mobile-nav" id="mobileNav" aria-label="Navegación principal"></nav>
+
+  <!-- ===================== MODAL ===================== -->
+  <div class="modal-overlay" id="modalOverlay">
+    <div class="modal-box" id="modalBox"></div>
+  </div>
+
+  <!-- ===================== FACTURA IMPRIMIBLE ===================== -->
+  <div id="invoiceArea"></div>
+
+  <!-- ===================== SCRIPTS ===================== -->
+  <script src="public/js/helpers.js?v=20"></script>
+  <script src="public/js/responsive.js?v=20"></script>
+  <script src="public/js/qrcode.js?v=20"></script>
+  <script src="public/js/print.js?v=20"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/dist/umd/supabase.js" integrity="sha384-uteMfOloLDGt042uDz+xHGF3ym63/WQ6rFq7murQRG8Ih7QrXGEGNtWd8688sb4O" crossorigin="anonymous"></script>
+  <script src="database/supabase-config.js?v=20"></script>
+  <script src="database/database.js?v=20"></script>
+
+  <script src="modules/auth/security.client.js?v=20"></script>
+  <script src="modules/auth/auth.service.js?v=20"></script>
+  <script src="modules/auth/auth.module.js?v=20"></script>
+
+  <script src="modules/dashboard/dashboard.module.js?v=20"></script>
+
+  <script src="modules/ventas/ventas.module.js?v=20"></script>
+  <script src="modules/ventas/templates.js?v=20"></script>
+
+  <script src="modules/productos/productos.module.js?v=20"></script>
+  <script src="modules/clientes/clientes.module.js?v=20"></script>
+  <script src="modules/creditos/creditos.module.js?v=20"></script>
+  <script src="modules/abonos/abonos.module.js?v=20"></script>
+  <script src="modules/pagos/pagos.module.js?v=20"></script>
+  <script src="modules/cuentas/cuentas.module.js?v=20"></script>
+  <script src="modules/suplidores/suplidores.module.js?v=20"></script>
+  <script src="modules/gastos/gastos.module.js?v=20"></script>
+  <script src="modules/nomina/nomina.module.js?v=20"></script>
+  <script src="modules/empleados/empleados.module.js?v=20"></script>
+  <script src="modules/historial/historial.module.js?v=20"></script>
+  <script src="modules/facturaDetail/facturaDetail.module.js?v=20"></script>
+
+  <script src="modules/caja/caja.service.js?v=20"></script>
+  <script src="modules/caja/helpers.js?v=20"></script>
+  <script src="modules/caja/caja.module.js?v=20"></script>
+  <script src="modules/caja/templates.js?v=20"></script>
+
+  <script src="modules/auditorias/auditorias.module.js?v=20"></script>
+  <script src="modules/cotizacion/cotizacion.module.js?v=20"></script>
+  <script src="modules/roi/roi.module.js?v=20"></script>
+  <script src="modules/roi/roles.module.js?v=20"></script>
+  <script src="modules/configuracion/configuracion.module.js?v=20"></script>
+  <script src="modules/prestamos/prestamos.module.js?v=20"></script>
+  <script src="modules/saldo/saldo.module.js?v=20"></script>
+
+  <script src="public/js/router.js?v=20"></script>
+  <script src="public/js/app.js?v=20"></script>
+  <script>document.addEventListener('DOMContentLoaded', function () { Responsive.init(); });</script>
+</body>
+</html>
