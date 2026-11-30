@@ -14,6 +14,8 @@ const App = {
 
     // Auditoría: conservar solo los últimos 7 días
     try { AuditoriasModule.purgarAntiguos(); } catch (e) { console.warn('Purga auditoría:', e.message); }
+    // PINs usados: solo minuto actual y anterior (no saturar la DB)
+    try { if (typeof PinService !== 'undefined' && PinService.purgarUsados) PinService.purgarUsados(); } catch (e) { console.warn('Purga PIN:', e.message); }
 
     setInterval(() => {
       const c = document.getElementById('clockNow');
@@ -25,7 +27,12 @@ const App = {
         minute: '2-digit'
       });
       const pinBadge = document.getElementById('adminPinBadge');
-      if (pinBadge && this.isAdmin) pinBadge.textContent = 'PIN ' + PinService.getCurrentPin();
+      if (pinBadge && this.isAdmin) {
+        const usado = PinService.isCurrentUsed && PinService.isCurrentUsed();
+        pinBadge.textContent = usado
+          ? 'PIN ' + PinService.getCurrentPin() + ' (usado)'
+          : 'PIN ' + PinService.getCurrentPin();
+      }
     }, 1000);
 
     // Si el usuario de la sesión fue eliminado, se cierra; si cambió su rol, se actualiza
@@ -336,17 +343,31 @@ const App = {
     Modal.open(`
       <div class="modal-head"><h3> PIN de seguridad</h3><button class="modal-close" onclick="Modal.close()">✕</button></div>
       <div class="modal-body" style="text-align:center">
-        <p style="font-size:13px;color:var(--muted);margin-bottom:14px">Este PIN se requiere para editar o anular ventas. Cambia automáticamente cada minuto — compártelo solo cuando sea necesario.</p>
+        <p style="font-size:13px;color:var(--muted);margin-bottom:14px">
+          PIN de <b>un solo uso</b> para editar o anular ventas y confirmar transferencias.
+          Cambia cada minuto. Si ya se usó en este minuto, espera el siguiente.
+        </p>
         <div id="adminPinValue" style="font-size:42px;font-weight:800;letter-spacing:6px;color:var(--navy);background:#f8fafc;padding:18px;border-radius:10px;margin-bottom:10px"></div>
-        <div style="font-size:12px;color:var(--muted)">Nuevo PIN en <b id="adminPinCountdown"></b></div>
+        <div id="adminPinEstado" style="font-size:13px;font-weight:600;margin-bottom:8px"></div>
+        <div style="font-size:12px;color:var(--muted)">Siguiente PIN en <b id="adminPinCountdown"></b></div>
       </div>
       <div class="modal-foot"><button class="btn btn-outline" onclick="Modal.close()">Cerrar</button></div>`);
     if (this._pinTimer) clearInterval(this._pinTimer);
     const update = () => {
       const v = document.getElementById('adminPinValue');
       const c = document.getElementById('adminPinCountdown');
+      const e = document.getElementById('adminPinEstado');
       if (!v) { clearInterval(App._pinTimer); return; }
+      const usado = PinService.isCurrentUsed && PinService.isCurrentUsed();
       v.textContent = PinService.getCurrentPin();
+      v.style.opacity = usado ? '0.45' : '1';
+      v.style.textDecoration = usado ? 'line-through' : 'none';
+      if (e) {
+        e.textContent = usado
+          ? 'Ya usado — no sirve para otra operación'
+          : 'Disponible — un solo uso';
+        e.style.color = usado ? 'var(--danger, #b91c1c)' : 'var(--ok, #15803d)';
+      }
       if (c) c.textContent = PinService.getSecondsRemaining() + 's';
     };
     update();

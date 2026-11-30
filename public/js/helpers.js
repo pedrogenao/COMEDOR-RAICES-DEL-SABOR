@@ -169,11 +169,11 @@ const Modal = {
       </div>`);
     document.getElementById('confirmYesBtn').onclick = () => { Modal.close(); onYes(); };
   },
-  verifyPin: (callback) => {
+  verifyPin: (callback, contexto) => {
     Modal.open(`
       <div class="modal-head"><h3> Verificación de PIN</h3><button class="modal-close" onclick="Modal.close()">✕</button></div>
       <div class="modal-body">
-        <p style="font-size:13px;color:var(--muted);margin-bottom:14px">Esta acción requiere el PIN de seguridad vigente. Solicítalo al administrador (cambia cada minuto).</p>
+        <p style="font-size:13px;color:var(--muted);margin-bottom:14px">Esta acción requiere el <b>PIN de un solo uso</b> del administrador. Una vez usado, ese PIN ya no sirve para otra operación (aunque no haya pasado el minuto).</p>
         <div class="field"><label>PIN</label><input type="password" id="pinInput" placeholder="Ingresa el PIN" maxlength="4" inputmode="numeric"></div>
       </div>
       <div class="modal-foot">
@@ -181,23 +181,30 @@ const Modal = {
         <button class="btn btn-teal" onclick="Modal._verifyPinCheck()">Verificar</button>
       </div>`);
     window._pinCallback = callback;
+    window._pinContexto = contexto || 'acción sensible';
   },
   _verifyPinCheck: () => {
-    const pin = document.getElementById('pinInput').value;
-    if (pin === PinService.getCurrentPin()) {
+    const pin = document.getElementById('pinInput')?.value || '';
+    const r = PinService.consume(pin, window._pinContexto || 'acción sensible');
+    if (r.ok) {
       Modal.close();
       if (window._pinCallback) window._pinCallback();
     } else {
-      Toast.show('PIN incorrecto.', 'err');
+      Toast.show(r.msg || 'PIN incorrecto.', 'err');
+      const input = document.getElementById('pinInput');
+      if (input) { input.value = ''; input.focus(); }
     }
   }
 };
 
 // =====================================================================
-// PIN DE SEGURIDAD (rotatorio)
-// Genera un PIN de 4 dígitos pseudo-aleatorio que cambia automáticamente
-// cada minuto. Se usa para autorizar editar/anular ventas. Solo el
-// administrador puede consultarlo (ver App.showAdminPin).
+// PIN DE SEGURIDAD (rotatorio + UN SOLO USO)
+// Genera un PIN de 4 dígitos que cambia cada minuto. Al usarlo una vez
+// (editar factura, anular, confirmar transferencia, etc.) queda
+// invalidado hasta el siguiente ciclo. Así, si el admin comparte el PIN,
+// solo autoriza UNA operación, no varias en el mismo minuto.
+// El registro de uso se guarda en la base (empresa.pinUsados) para que
+// no se pueda reutilizar desde otro dispositivo.
 // =====================================================================
 const PinService = {
   _hash(n) {
@@ -210,12 +217,151 @@ const PinService = {
   getMinuteSeed() {
     return Math.floor(Date.now() / 60000);
   },
-  getCurrentPin() {
-    const h = this._hash(this.getMinuteSeed());
+  _pinForSeed(seed) {
+    const h = this._hash(seed);
     return String(1000 + (h % 9000));
+  },
+  getCurrentPin() {
+    return this._pinForSeed(this.getMinuteSeed());
   },
   getSecondsRemaining() {
     return 60 - Math.floor((Date.now() / 1000) % 60);
+  },
+
+  // Solo se conservan el minuto actual y el anterior (margen de reloj).
+  // Todo lo más viejo se borra para no saturar la base de datos.
+  _RETENCION_SEEDS: 1,
+
+  _limpiarMapa(usados) {
+    const minSeed = this.getMinuteSeed() - this._RETENCION_SEEDS;
+    const limpio = {};
+    Object.keys(usados || {}).forEach(k => {
+      const n = parseInt(k, 10);
+      if (!isNaN(n) && n >= minSeed) limpio[k] = usados[k];
+    });
+    return limpio;
+  },
+
+  /** Lee seeds ya consumidos (solo minutos recientes) desde DB + memoria. */
+  _getUsados() {
+    let usados = {};
+    try {
+      if (typeof DB !== 'undefined' && DB.get) {
+        const empresa = DB.get('empresa') || {};
+        if (empresa.pinUsados && typeof empresa.pinUsados === 'object') {
+          usados = { ...empresa.pinUsados };
+        }
+      }
+    } catch (e) { /* ignorar */ }
+    try {
+      const local = JSON.parse(sessionStorage.getItem('mcs_pin_usados') || '{}');
+      Object.assign(usados, local);
+    } catch (e) { /* ignorar */ }
+    return this._limpiarMapa(usados);
+  },
+
+  _guardarUsados(usados) {
+    const limpio = this._limpiarMapa(usados);
+    try {
+      if (Object.keys(limpio).length) {
+        sessionStorage.setItem('mcs_pin_usados', JSON.stringify(limpio));
+      } else {
+        sessionStorage.removeItem('mcs_pin_usados');
+      }
+    } catch (e) { /* ignorar */ }
+    try {
+      if (typeof DB !== 'undefined' && DB.get && DB.save) {
+        const empresa = DB.get('empresa') || {};
+        const antes = empresa.pinUsados && typeof empresa.pinUsados === 'object'
+          ? Object.keys(empresa.pinUsados).length
+          : 0;
+        if (Object.keys(limpio).length) {
+          empresa.pinUsados = limpio;
+        } else {
+          // Sin registros vigentes: eliminar la clave para no dejar basura en la DB
+          delete empresa.pinUsados;
+        }
+        const despues = empresa.pinUsados ? Object.keys(empresa.pinUsados).length : 0;
+        // Solo escribir si cambió (evita saves innecesarios)
+        if (antes !== despues || JSON.stringify(empresa.pinUsados || {}) !== JSON.stringify(limpio)) {
+          DB.save('empresa', empresa);
+        }
+      }
+    } catch (e) { /* ignorar */ }
+  },
+
+  /**
+   * Purga PINs usados viejos (como AuditoriasModule.purgarAntiguos).
+   * Solo deja el minuto actual y el anterior. Llamar al arrancar la app.
+   */
+  purgarUsados() {
+    try {
+      const usados = this._getUsados();
+      this._guardarUsados(usados);
+      return Object.keys(usados).length;
+    } catch (e) {
+      console.warn('[PIN] Purga de usos:', e.message);
+      return 0;
+    }
+  },
+
+  /** ¿El PIN del seed actual (o el mostrado) ya fue consumido? */
+  isCurrentUsed() {
+    const seed = this.getMinuteSeed();
+    const usados = this._getUsados();
+    return !!usados[String(seed)];
+  },
+
+  /**
+   * Valida el PIN y lo consume (un solo uso por ciclo de minuto).
+   * Acepta el PIN del minuto actual o del anterior (margen de reloj).
+   * @returns {{ ok: boolean, msg?: string }}
+   */
+  consume(pin, contexto) {
+    pin = String(pin || '').trim();
+    if (!/^\d{4}$/.test(pin)) {
+      return { ok: false, msg: 'Ingresa el PIN de 4 dígitos.' };
+    }
+
+    const seed = this.getMinuteSeed();
+    const candidatos = [
+      { seed, pin: this._pinForSeed(seed) },
+      { seed: seed - 1, pin: this._pinForSeed(seed - 1) }
+    ];
+
+    const match = candidatos.find(c => c.pin === pin);
+    if (!match) {
+      return { ok: false, msg: 'PIN incorrecto.' };
+    }
+
+    const usados = this._getUsados();
+    if (usados[String(match.seed)]) {
+      return {
+        ok: false,
+        msg: 'Este PIN ya fue usado. Pide un PIN nuevo al administrador (espera al siguiente minuto).'
+      };
+    }
+
+    // Marcar como usado ANTES de ejecutar la acción
+    usados[String(match.seed)] = {
+      at: new Date().toISOString(),
+      contexto: String(contexto || 'acción').slice(0, 80),
+      por: (typeof AuthService !== 'undefined' && AuthService.session && AuthService.session())
+        ? AuthService.session().username
+        : '?'
+    };
+    this._guardarUsados(usados);
+
+    try {
+      if (typeof AuditoriasModule !== 'undefined' && AuditoriasModule.registrar) {
+        AuditoriasModule.registrar('PIN de seguridad usado', {
+          contexto: contexto || 'acción sensible',
+          seed: match.seed
+        }, 'auth');
+      }
+    } catch (e) { /* ignorar */ }
+
+    return { ok: true };
   }
 };
 
