@@ -268,7 +268,8 @@ const FacturaDetailModule = {
       </div>
       <div class="modal-body">
         <p style="font-size:13px;color:var(--muted);margin-bottom:14px">
-          Para editar esta factura necesitas el PIN de seguridad. Solicítalo al administrador.
+          Para editar esta factura necesitas el <b>PIN de un solo uso</b> del administrador.
+          Al verificarlo, ese PIN queda invalidado y no servirá para otra factura u operación.
         </p>
         <div class="field">
           <label>PIN de seguridad</label>
@@ -290,28 +291,27 @@ const FacturaDetailModule = {
   _verificarPinEdicion(id) {
     const pinInput = document.getElementById('pinInputEditar');
     if (!pinInput) return Toast.show('Error al verificar PIN.', 'err');
-    
-    const pinIngresado = pinInput.value;
-    const pinCorrecto = PinService.getCurrentPin();
-    
-    if (pinIngresado === pinCorrecto) {
-      Modal.close();
-      Toast.show(' PIN correcto. Activando edición...', 'ok');
-      
-      const facturas = DB.get('facturas');
-      const f = facturas.find(x => x.id === parseInt(id));
-      if (f) {
-        this._modoEdicion = true;
-        this._facturaOriginal = f;
-        this._refrescar(f.id);
-        setTimeout(() => this._calcularNuevoTotal(), 150);
-      } else {
-        Toast.show('Factura no encontrada.', 'err');
-      }
-    } else {
-      Toast.show('❌ PIN incorrecto. Intenta nuevamente.', 'err');
+
+    const r = PinService.consume(pinInput.value, 'Editar factura #' + id);
+    if (!r.ok) {
+      Toast.show(r.msg || 'PIN incorrecto.', 'err');
       pinInput.value = '';
       pinInput.focus();
+      return;
+    }
+
+    Modal.close();
+    Toast.show('PIN correcto (un solo uso). Activando edición…', 'ok');
+
+    const facturas = DB.get('facturas');
+    const f = facturas.find(x => x.id === parseInt(id));
+    if (f) {
+      this._modoEdicion = true;
+      this._facturaOriginal = f;
+      this._refrescar(f.id);
+      setTimeout(() => this._calcularNuevoTotal(), 150);
+    } else {
+      Toast.show('Factura no encontrada.', 'err');
     }
   },
 
