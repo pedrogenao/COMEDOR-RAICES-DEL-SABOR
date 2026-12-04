@@ -20,6 +20,13 @@ const VentasModule = {
     this.renderProdList();
     this.renderCart();
     document.querySelectorAll('.pay-btn').forEach(b => b.classList.toggle('sel', b.dataset.m === 'efectivo'));
+    // Dejar en blanco "Pago con" y "Vuelto" para la próxima venta
+    const pagoInput = document.getElementById('pagoCon');
+    if (pagoInput) pagoInput.value = '';
+    const vueltoInput = document.getElementById('vueltoDisplay');
+    if (vueltoInput) vueltoInput.value = '';
+    const pagoBox = document.querySelector('.payment-input');
+    if (pagoBox) pagoBox.style.display = 'grid';
   },
   
   renderCategorias() {
