@@ -1,296 +1,185 @@
 /* =====================================================================
-   MÓDULO: ROI - Rentabilidad (solo admin)
-   VERSIÓN COMPLETA - Procesa TODO el flujo del negocio:
-   - INGRESOS: Ventas (pagadas) + Abonos de crédito
-   - INVERSIÓN: Costo × Cantidad de todos los productos en inventario
-   - EGRESOS: De contabilidad (tipo: "egreso")
+   MÓDULO: ROI / Rentabilidad (solo admin)
+   ---------------------------------------------------------------------
+   Suma TODO el dinero que ENTRA y TODO el que SALE dentro del rango de
+   fechas elegido (Desde – Hasta), usando el libro de movimientos
+   («contabilidad»), que es donde cada módulo anota lo que cobra y lo que paga:
+
+     ENTRADAS: ventas cobradas (contado/tarjeta/transferencia), abonos a
+               créditos, préstamos recibidos, ajustes a favor.
+     SALIDAS : pagos a suplidores, pagos a empleados, pagos de servicio/gastos,
+               pagos de préstamos, devoluciones por facturas anuladas/editadas.
+
+   Beneficio neto = Entradas − Salidas.
+   ROI = Beneficio neto ÷ Salidas × 100 (lo que se ganó por cada peso que salió).
+   Las ventas a crédito entran cuando se cobran (abonos), no al facturarlas.
+   El valor del inventario (costo × cantidad) se muestra solo como referencia:
+   lo que se pagó por esa mercancía ya está en las salidas (pagos a suplidores).
    ===================================================================== */
 
-console.log(' Cargando RoiModule...');
-
 const RoiModule = {
-  filtroAnio: 'todos',
-  filtroMes: 'todos',
+  desde: null,     // 'YYYY-MM-DD'
+  hasta: null,
+  _iniciado: false,   // true una vez fijado el rango (así «Todo» = sin fechas no vuelve al mes)
 
-  _matchFiltro(fechaIso) {
-    if (!fechaIso) return false;
+  // ── FECHAS (día local, igual que el resto del sistema) ───────────────
+  _iso(d) {
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  },
+  _dia(fechaIso) {
+    if (!fechaIso) return '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(fechaIso)) return fechaIso;
     const d = new Date(fechaIso);
-    if (this.filtroAnio !== 'todos' && String(d.getFullYear()) !== String(this.filtroAnio)) return false;
-    if (this.filtroMes !== 'todos' && String(d.getMonth() + 1) !== String(this.filtroMes)) return false;
+    return isNaN(d) ? '' : this._iso(d);
+  },
+  _asegurarRango() {
+    if (this._iniciado) return;
+    this._iniciado = true;
+    const n = new Date();
+    this.desde = this._iso(new Date(n.getFullYear(), n.getMonth(), 1));
+    this.hasta = this._iso(n);
+  },
+  _enRango(fechaIso) {
+    const d = this._dia(fechaIso);
+    if (!d) return false;
+    if (this.desde && d < this.desde) return false;
+    if (this.hasta && d > this.hasta) return false;
     return true;
   },
 
-  _aniosDisponibles() {
-    const fechas = [];
-    DB.get('facturas').forEach(f => fechas.push(f.fecha));
-    (DB.get('contabilidad') || []).forEach(c => fechas.push(c.fecha));
-    (DB.get('abonos') || []).forEach(a => fechas.push(a.fecha));
-    const anios = new Set(fechas.filter(Boolean).map(f => new Date(f).getFullYear()));
-    anios.add(new Date().getFullYear());
-    return [...anios].sort((a, b) => b - a);
+  // ── CLASIFICACIÓN de cada movimiento del libro ───────────────────────
+  _origenEntrada(c) {
+    const t = String(c.concepto || '');
+    if (/^Venta /.test(t)) return 'Ventas cobradas';
+    if (/^Nueva factura /.test(t)) return 'Ventas cobradas';
+    if (/^Abono crédito/.test(t)) return 'Abonos de créditos';
+    if (/^Préstamo recibido/.test(t)) return 'Préstamos recibidos';
+    return 'Otros ingresos / ajustes';
+  },
+  _origenSalida(c) {
+    const t = String(c.concepto || '');
+    if (/^Gasto \(/.test(t)) return 'Servicios y gastos';
+    if (/suplidor/i.test(t)) return 'Pagos a suplidores';
+    if (/^Pago de préstamo/.test(t)) return 'Pago de préstamos';
+    if (/^Anulación de factura|^Devolución/.test(t)) return 'Devoluciones (facturas anuladas / editadas)';
+    return 'Pagos a empleados';
+  },
+
+  setRango(desde, hasta) {
+    this.desde = desde || null;
+    this.hasta = hasta || null;
+    if (this.desde && this.hasta && this.desde > this.hasta) { const t = this.desde; this.desde = this.hasta; this.hasta = t; }
+    App.refresh();
+  },
+  cambiarFecha(cual, val) {
+    if (cual === 'desde') this.desde = val || null; else this.hasta = val || null;
+    if (this.desde && this.hasta && this.desde > this.hasta) {
+      if (cual === 'desde') this.hasta = this.desde; else this.desde = this.hasta;
+    }
+    App.refresh();
+  },
+  atajo(tipo) {
+    const n = new Date(), y = n.getFullYear(), m = n.getMonth();
+    if (tipo === 'hoy') return this.setRango(this._iso(n), this._iso(n));
+    if (tipo === 'semana') { const d = new Date(n); d.setDate(d.getDate() - 6); return this.setRango(this._iso(d), this._iso(n)); }
+    if (tipo === 'mes') return this.setRango(this._iso(new Date(y, m, 1)), this._iso(n));
+    if (tipo === 'mesPasado') return this.setRango(this._iso(new Date(y, m - 1, 1)), this._iso(new Date(y, m, 0)));
+    if (tipo === 'anio') return this.setRango(this._iso(new Date(y, 0, 1)), this._iso(n));
+    if (tipo === 'todo') { this.desde = null; this.hasta = null; App.refresh(); }
   },
 
   render() {
-    console.log(' RoiModule.render() ejecutado');
-    
-    if (!AuthService.can('roi')) {
-      console.log(' Acceso denegado');
-      return `<p>Acceso denegado.</p>`;
-    }
+    if (!AuthService.can('roi')) return `<p>Acceso denegado.</p>`;
+    this._asegurarRango();
+    const e = Helpers.esc, fmt = Helpers.fmt;
 
-    // ============================================================
-    // 1. DATOS
-    // ============================================================
-    const productos = DB.get('productos');
-    const facturas = DB.get('facturas').filter(f => !f.anulada);
-    const contabilidad = DB.get('contabilidad') || [];
-    const abonos = DB.get('abonos') || [];
+    // ── 1. Movimientos del rango ────────────────────────────────────────
+    const mov = (DB.get('contabilidad') || []).filter(c => this._enRango(c.fecha) && (c.tipo === 'ingreso' || c.tipo === 'egreso'));
+    const entradas = mov.filter(c => c.tipo === 'ingreso');
+    const salidas = mov.filter(c => c.tipo === 'egreso');
+    const totalEntradas = entradas.reduce((a, c) => a + (Number(c.monto) || 0), 0);
+    const totalSalidas = salidas.reduce((a, c) => a + (Number(c.monto) || 0), 0);
+    const neto = totalEntradas - totalSalidas;
+    const roi = totalSalidas > 0 ? (neto / totalSalidas) * 100 : 0;
 
-    // ⭐ CORREGIDO: Usar RoiModule._matchFiltro en lugar de this._matchFiltro
-    const facturasF = facturas.filter(f => RoiModule._matchFiltro(f.fecha));
-    const contabilidadF = contabilidad.filter(c => RoiModule._matchFiltro(c.fecha));
-    const abonosF = abonos.filter(a => RoiModule._matchFiltro(a.fecha));
+    const agrupar = (lista, fn) => {
+      const o = {};
+      lista.forEach(c => { const k = fn(c); o[k] = (o[k] || 0) + (Number(c.monto) || 0); });
+      return Object.entries(o).sort((a, b) => b[1] - a[1]);
+    };
+    const porEntrada = agrupar(entradas, c => this._origenEntrada(c));
+    const porSalida = agrupar(salidas, c => this._origenSalida(c));
 
-    console.log(` Productos: ${productos.length}`);
-    console.log(` Facturas filtradas: ${facturasF.length}`);
-    console.log(` Contabilidad filtrada: ${contabilidadF.length}`);
-    console.log(` Abonos filtrados: ${abonosF.length}`);
+    // ── 2. Información de referencia ───────────────────────────────────
+    const inventario = (DB.get('productos') || []).reduce((a, p) => a + ((p.costo || 0) * (p.cantidad || 0)), 0);
+    const porCobrar = (DB.get('creditos') || []).reduce((a, c) => a + (Number(c.saldo) > 0 ? Number(c.saldo) : 0), 0);
+    const facturasRango = (DB.get('facturas') || []).filter(f => !f.anulada && f.estado !== 'anulada' && this._enRango(f.fecha));
+    const ventasFacturadas = facturasRango.reduce((a, f) => a + (Number(f.total) || 0), 0);
+    const ventasACredito = facturasRango.filter(f => f.metodo === 'credito').reduce((a, f) => a + (Number(f.total) || 0), 0);
 
-    // ============================================================
-    // 2. INVERSIÓN = suma (costo × cantidad) de TODOS los productos
-    // ============================================================
-    const inversionTotal = productos.reduce((acc, p) => {
-      return acc + ((p.costo || 0) * (p.cantidad || 0));
-    }, 0);
-    console.log(` Inversión total: ${inversionTotal}`);
+    const ok = neto >= 0;
+    const estado = ok ? 'Rentable' : 'No rentable';
+    const col = ok ? 'var(--ok)' : 'var(--danger)';
 
-    // ============================================================
-    // 3. INGRESOS = Ventas pagadas + Abonos
-    // ============================================================
-    const ventasPagadas = facturasF.filter(f => f.estado === 'pagada');
-    const totalVentas = ventasPagadas.reduce((acc, f) => acc + f.total, 0);
-    console.log(` Ventas pagadas: ${totalVentas}`);
+    const filaGrupo = (lista, total, color) => lista.map(([k, m]) => `
+      <tr><td style="padding-left:24px">└ ${e(k)}</td>
+      <td style="text-align:right;color:${color}">${fmt(m)}</td>
+      <td style="text-align:right">${total > 0 ? ((m / total) * 100).toFixed(1) : '0.0'}%</td></tr>`).join('');
 
-    const totalAbonos = abonosF.reduce((acc, a) => acc + (a.monto || 0), 0);
-    console.log(` Abonos: ${totalAbonos}`);
+    const atajoBtn = (id, t) => `<button class="btn btn-outline btn-sm" onclick="RoiModule.atajo('${id}')">${t}</button>`;
 
-    const ingresosTotales = totalVentas + totalAbonos;
-    console.log(` Ingresos totales: ${ingresosTotales}`);
-
-    // ============================================================
-    // 4. EGRESOS = de contabilidad con tipo "egreso"
-    // ============================================================
-    const egresos = contabilidadF.filter(c => c.tipo === 'egreso');
-    const totalEgresos = egresos.reduce((acc, c) => acc + (c.monto || 0), 0);
-    console.log(` Egresos encontrados: ${egresos.length}`);
-    console.log(` Total egresos: ${totalEgresos}`);
-    
-    egresos.forEach(e => {
-      console.log(`  - ${e.concepto}: ${Helpers.fmt(e.monto)}`);
-    });
-
-    // ============================================================
-    // 5. RESULTADOS
-    // ============================================================
-    const beneficioBruto = totalVentas - inversionTotal;
-    const beneficioNeto = ingresosTotales - inversionTotal - totalEgresos;
-    const roi = inversionTotal > 0 ? (beneficioNeto / inversionTotal) * 100 : 0;
-
-    console.log(` Beneficio bruto: ${beneficioBruto}`);
-    console.log(` Beneficio neto: ${beneficioNeto}`);
-    console.log(` ROI: ${roi.toFixed(1)}%`);
-
-    // ============================================================
-    // 6. DESGLOSES
-    // ============================================================
-    const inversionPorCategoria = productos.reduce((acc, p) => {
-      const cat = p.categoria || 'Sin categoría';
-      acc[cat] = (acc[cat] || 0) + ((p.costo || 0) * (p.cantidad || 0));
-      return acc;
-    }, {});
-
-    const egresosPorCategoria = {};
-    egresos.forEach(e => {
-      const cat = e.categoria || 'Otros';
-      egresosPorCategoria[cat] = (egresosPorCategoria[cat] || 0) + e.monto;
-    });
-
-    const anios = RoiModule._aniosDisponibles();
-    const meses = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
-
-    const estado = roi >= 0 ? ' Rentable' : ' No rentable';
-    const estadoColor = roi >= 0 ? 'var(--ok)' : 'var(--danger)';
-
-    // ============================================================
-    // 7. RENDER
-    // ============================================================
     return `
     <div class="panel" style="margin-bottom:14px">
       <div class="panel-body" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap">
-        <div class="field" style="margin:0">
-          <label>Año</label>
-          <select onchange="RoiModule.setFiltro('anio', this.value)" style="padding:8px 12px;border:1px solid var(--line);border-radius:6px">
-            <option value="todos" ${this.filtroAnio === 'todos' ? 'selected' : ''}>Todos</option>
-            ${anios.map(a => `<option value="${a}" ${String(this.filtroAnio) === String(a) ? 'selected' : ''}>${a}</option>`).join('')}
-          </select>
+        <div class="field" style="margin:0"><label>Desde</label>
+          <input type="date" value="${this.desde || ''}" onchange="RoiModule.cambiarFecha('desde', this.value)" style="padding:8px 12px;border:1px solid var(--line);border-radius:6px"></div>
+        <div class="field" style="margin:0"><label>Hasta</label>
+          <input type="date" value="${this.hasta || ''}" onchange="RoiModule.cambiarFecha('hasta', this.value)" style="padding:8px 12px;border:1px solid var(--line);border-radius:6px"></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          ${atajoBtn('hoy', 'Hoy')}${atajoBtn('semana', '7 días')}${atajoBtn('mes', 'Este mes')}${atajoBtn('mesPasado', 'Mes pasado')}${atajoBtn('anio', 'Este año')}${atajoBtn('todo', 'Todo')}
         </div>
-        <div class="field" style="margin:0">
-          <label>Mes</label>
-          <select onchange="RoiModule.setFiltro('mes', this.value)" style="padding:8px 12px;border:1px solid var(--line);border-radius:6px">
-            <option value="todos" ${this.filtroMes === 'todos' ? 'selected' : ''}>Todos</option>
-            ${meses.map((m, i) => `<option value="${i + 1}" ${String(this.filtroMes) === String(i + 1) ? 'selected' : ''}>${m}</option>`).join('')}
-          </select>
-        </div>
-        <div style="font-size:12px;color:var(--muted)">Los datos se actualizan automáticamente</div>
       </div>
     </div>
 
     <div class="kpis">
-      <div class="kpi ${roi >= 0 ? 'ok' : 'danger'}">
-        <div class="label">ROI / Rentabilidad Real</div>
-        <div class="value">${roi.toFixed(1)}%</div>
-        <div style="font-size:12px;color:var(--muted)">${estado}</div>
-      </div>
-      <div class="kpi teal">
-        <div class="label"> Ingresos Totales</div>
-        <div class="value">${Helpers.fmt(ingresosTotales)}</div>
-        <div style="font-size:12px;color:var(--muted)">Ventas + Abonos</div>
-      </div>
-      <div class="kpi danger">
-        <div class="label"> Egresos Totales</div>
-        <div class="value" style="color:var(--danger)">${Helpers.fmt(totalEgresos)}</div>
-        <div style="font-size:12px;color:var(--muted)">De contabilidad (tipo: egreso)</div>
-      </div>
-      <div class="kpi ${beneficioNeto >= 0 ? 'ok' : 'danger'}">
-        <div class="label"> Beneficio Neto</div>
-        <div class="value" style="color:${beneficioNeto >= 0 ? 'var(--ok)' : 'var(--danger)'}">${Helpers.fmt(beneficioNeto)}</div>
-        <div style="font-size:12px;color:var(--muted)">Ingresos − Inversión − Egresos</div>
-      </div>
-    </div>
-
-    <div class="kpis" style="grid-template-columns: repeat(auto-fit, minmax(150px, 1fr))">
-      <div class="kpi navy">
-        <div class="label"> Inversión</div>
-        <div class="value" style="font-size:20px">${Helpers.fmt(inversionTotal)}</div>
-        <div style="font-size:11px;color:var(--muted)">Costo × Cantidad</div>
-      </div>
-      <div class="kpi ok">
-        <div class="label"> Ventas</div>
-        <div class="value" style="font-size:20px">${Helpers.fmt(totalVentas)}</div>
-        <div style="font-size:11px;color:var(--muted)">${facturasF.length} facturas</div>
-      </div>
-      <div class="kpi teal">
-        <div class="label"> Abonos</div>
-        <div class="value" style="font-size:20px">${Helpers.fmt(totalAbonos)}</div>
-        <div style="font-size:11px;color:var(--muted)">${abonosF.length} abonos</div>
-      </div>
-      <div class="kpi warn">
-        <div class="label"> Beneficio Bruto</div>
-        <div class="value" style="font-size:20px;color:${beneficioBruto >= 0 ? 'var(--ok)' : 'var(--danger)'}">${Helpers.fmt(beneficioBruto)}</div>
-        <div style="font-size:11px;color:var(--muted)">Ventas − Inversión</div>
-      </div>
+      <div class="kpi ok"><div class="label">Dinero que entró</div><div class="value">${fmt(totalEntradas)}</div><div style="font-size:12px;color:var(--muted)">${entradas.length} movimiento(s)</div></div>
+      <div class="kpi danger"><div class="label">Dinero que salió</div><div class="value" style="color:var(--danger)">${fmt(totalSalidas)}</div><div style="font-size:12px;color:var(--muted)">${salidas.length} movimiento(s)</div></div>
+      <div class="kpi ${ok ? 'ok' : 'danger'}"><div class="label">Beneficio neto</div><div class="value" style="color:${col}">${fmt(neto)}</div><div style="font-size:12px;color:var(--muted)">Entradas − Salidas</div></div>
+      <div class="kpi ${ok ? 'ok' : 'danger'}"><div class="label">ROI / Rentabilidad</div><div class="value">${roi.toFixed(1)}%</div><div style="font-size:12px;color:var(--muted)">${estado} · sobre lo que salió</div></div>
     </div>
 
     <div class="panel">
-      <div class="panel-head">
-        <div>
-          <h3> Desglose completo del flujo financiero</h3>
-          <div class="desc">Datos automáticos del período seleccionado</div>
-        </div>
-      </div>
+      <div class="panel-head"><div><h3>Desglose del período</h3>
+        <div class="desc">${this.desde ? e(Helpers.fmtDate(this.desde + 'T12:00:00')) : 'Inicio'} — ${this.hasta ? e(Helpers.fmtDate(this.hasta + 'T12:00:00')) : 'hoy'}</div></div></div>
       <div class="panel-body flush table-wrap">
         <table>
-          <thead>
-            <tr>
-              <th>Concepto</th>
-              <th style="text-align:right">Monto</th>
-              <th style="text-align:right">% del total</th>
-            </tr>
-          </thead>
+          <thead><tr><th>Concepto</th><th style="text-align:right">Monto</th><th style="text-align:right">% del total</th></tr></thead>
           <tbody>
-            <tr style="background:var(--bg-subtle)">
-              <td><b> INVERSIÓN TOTAL (costo × cantidad)</b></td>
-              <td style="text-align:right"><b>${Helpers.fmt(inversionTotal)}</b></td>
-              <td style="text-align:right"><b>100%</b></td>
-            </tr>
-            ${Object.entries(inversionPorCategoria).map(([cat, monto]) => `
-              <tr>
-                <td style="padding-left:24px">└ ${cat}</td>
-                <td style="text-align:right">${Helpers.fmt(monto)}</td>
-                <td style="text-align:right">${inversionTotal > 0 ? ((monto / inversionTotal) * 100).toFixed(1) : 0}%</td>
-              </tr>
-            `).join('')}
-            
+            <tr style="background:#e6f7ef"><td><b>ENTRADAS (dinero que entró)</b></td><td style="text-align:right"><b style="color:var(--ok)">${fmt(totalEntradas)}</b></td><td style="text-align:right">—</td></tr>
+            ${filaGrupo(porEntrada, totalEntradas, 'inherit') || '<tr><td style="padding-left:24px;color:var(--muted)">Sin entradas en este rango</td><td></td><td></td></tr>'}
             <tr><td colspan="3" style="border-bottom:2px solid var(--line)"></td></tr>
-            
-            <tr style="background:#e6f7ef">
-              <td><b> INGRESOS TOTALES</b></td>
-              <td style="text-align:right"><b style="color:var(--ok)">${Helpers.fmt(ingresosTotales)}</b></td>
-              <td style="text-align:right">—</td>
-            </tr>
-            <tr>
-              <td style="padding-left:24px">└ Ventas (pagadas)</td>
-              <td style="text-align:right">${Helpers.fmt(totalVentas)}</td>
-              <td style="text-align:right">${ingresosTotales > 0 ? ((totalVentas / ingresosTotales) * 100).toFixed(1) : 0}%</td>
-            </tr>
-            <tr>
-              <td style="padding-left:24px">└ Abonos de crédito</td>
-              <td style="text-align:right">${Helpers.fmt(totalAbonos)}</td>
-              <td style="text-align:right">${ingresosTotales > 0 ? ((totalAbonos / ingresosTotales) * 100).toFixed(1) : 0}%</td>
-            </tr>
-            
+            <tr style="background:#fdecec"><td><b>SALIDAS (dinero que salió)</b></td><td style="text-align:right"><b style="color:var(--danger)">${fmt(totalSalidas)}</b></td><td style="text-align:right">—</td></tr>
+            ${filaGrupo(porSalida, totalSalidas, 'inherit') || '<tr><td style="padding-left:24px;color:var(--muted)">Sin salidas en este rango</td><td></td><td></td></tr>'}
             <tr><td colspan="3" style="border-bottom:2px solid var(--line)"></td></tr>
-            
-            <tr style="background:#fdecec">
-              <td><b> EGRESOS TOTALES</b></td>
-              <td style="text-align:right"><b style="color:var(--danger)">${Helpers.fmt(totalEgresos)}</b></td>
-              <td style="text-align:right">—</td>
-            </tr>
-            ${Object.entries(egresosPorCategoria).map(([cat, monto]) => `
-              <tr>
-                <td style="padding-left:24px">└ ${cat}</td>
-                <td style="text-align:right">${Helpers.fmt(monto)}</td>
-                <td style="text-align:right">${totalEgresos > 0 ? ((monto / totalEgresos) * 100).toFixed(1) : 0}%</td>
-              </tr>
-            `).join('')}
-            ${totalEgresos === 0 ? `<tr><td style="padding-left:24px;color:var(--muted)">No hay egresos registrados en este período</td><td style="text-align:right">—</td><td style="text-align:right">—</td></tr>` : ''}
-            
-            <tr><td colspan="3" style="border-bottom:2px solid var(--line)"></td></tr>
-            
-            <tr style="background:${beneficioNeto >= 0 ? '#e6f7ef' : '#fdecec'}">
-              <td><b> BENEFICIO NETO</b></td>
-              <td style="text-align:right"><b style="color:${beneficioNeto >= 0 ? 'var(--ok)' : 'var(--danger)'}">${Helpers.fmt(beneficioNeto)}</b></td>
-              <td style="text-align:right"><b>${inversionTotal > 0 ? roi.toFixed(1) : 0}% ROI</b></td>
-            </tr>
-            <tr>
-              <td style="padding-left:24px;font-size:12px;color:var(--muted)">Fórmula: Ingresos − Inversión − Egresos</td>
-              <td style="text-align:right;font-size:12px;color:var(--muted)">${Helpers.fmt(ingresosTotales)} − ${Helpers.fmt(inversionTotal)} − ${Helpers.fmt(totalEgresos)}</td>
-              <td style="text-align:right;font-size:12px;color:var(--muted)">= ${Helpers.fmt(beneficioNeto)}</td>
-            </tr>
+            <tr style="background:${ok ? '#e6f7ef' : '#fdecec'}"><td><b>BENEFICIO NETO</b></td><td style="text-align:right"><b style="color:${col}">${fmt(neto)}</b></td><td style="text-align:right"><b>${roi.toFixed(1)}% ROI</b></td></tr>
+            <tr><td style="padding-left:24px;font-size:12px;color:var(--muted)">Fórmula: Entradas − Salidas</td>
+              <td style="text-align:right;font-size:12px;color:var(--muted)">${fmt(totalEntradas)} − ${fmt(totalSalidas)}</td>
+              <td style="text-align:right;font-size:12px;color:var(--muted)">= ${fmt(neto)}</td></tr>
           </tbody>
         </table>
       </div>
     </div>
 
-    <div class="panel" style="background:var(--bg-subtle);border-left:4px solid ${estadoColor}">
-      <div class="panel-body" style="display:flex;gap:30px;flex-wrap:wrap;font-size:14px">
-        <div><b> Período:</b> ${this.filtroMes === 'todos' ? 'Todos los meses' : meses[parseInt(this.filtroMes)-1]} ${this.filtroAnio === 'todos' ? '(todos los años)' : this.filtroAnio}</div>
-        <div><b> Facturas:</b> ${facturasF.length}</div>
-        <div><b> Productos:</b> ${productos.length}</div>
-        <div><b> Estado:</b> <span style="color:${estadoColor};font-weight:700">${estado}</span></div>
-        <div><b> ROI:</b> <span style="color:${estadoColor};font-weight:700">${roi.toFixed(1)}%</span></div>
-      </div>
+    <div class="panel">
+      <div class="panel-head"><div><h3>Para referencia (no suman al beneficio)</h3></div></div>
+      <div class="panel-body flush table-wrap"><table><tbody>
+        <tr><td>Facturado en el rango (${facturasRango.length} facturas)</td><td style="text-align:right">${fmt(ventasFacturadas)}</td></tr>
+        <tr><td style="padding-left:24px">└ de eso, ventas a crédito (se cuentan cuando se cobran)</td><td style="text-align:right">${fmt(ventasACredito)}</td></tr>
+        <tr><td>Créditos pendientes de cobro (total actual)</td><td style="text-align:right">${fmt(porCobrar)}</td></tr>
+        <tr><td>Valor del inventario actual (costo × cantidad)</td><td style="text-align:right">${fmt(inventario)}</td></tr>
+      </tbody></table></div>
     </div>`;
-  },
-
-  setFiltro(tipo, val) {
-    console.log(` Cambiando filtro: ${tipo} = ${val}`);
-    if (tipo === 'anio') this.filtroAnio = val;
-    if (tipo === 'mes') this.filtroMes = val;
-    App.refresh();
   }
 };
 
-// ⭐ EXPORTAR AL WINDOW
-console.log(' RoiModule cargado correctamente');
 window.RoiModule = RoiModule;
