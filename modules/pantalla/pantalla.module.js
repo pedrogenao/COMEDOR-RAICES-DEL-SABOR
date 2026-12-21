@@ -38,7 +38,6 @@ const PantallaModule = {
   _firmaCinta: '',
   _topCache: { clave: '', valor: null },
   _wl: null,
-
   // ── lado del cajero ─────────────────────────────────────────────────
   _pubTimer: null,
   _ultimoEstado: '',
