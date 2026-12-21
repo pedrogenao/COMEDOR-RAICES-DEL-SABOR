@@ -21,7 +21,7 @@ const DB = {
     proveedores: null, facturasSuplidores: null, pagosSuplidores: null,
     prestamos: null, pagosPrestamos: null, cuentas: null,
     categorias: null, saldos: null, movimientosRecientes: null,
-    pantallaCliente: null
+    pantallaCliente: null, platosDelDia: null
   },
 
   _ready: false,
@@ -46,7 +46,7 @@ const DB = {
     'prestamos','pagosPrestamos','cuentas','enEspera','descuentos_nomina',
     'bonos_nomina','recordatorios',
     'pagosNomina','roi','categorias','saldos','movimientosRecientes',
-    'contabilidad','auditorias','pantallaCliente'
+    'contabilidad','auditorias','pantallaCliente','platosDelDia'
   ]),
 
   // Qué campo de ID tiene cada colección (para validar secuencias al inicio)
@@ -649,6 +649,7 @@ const DB = {
       saldos: { totalIngresos: 0, totalEgresos: 0, porCategoria: {}, ultimaActualizacion: null },
       movimientosRecientes: [],
       pantallaCliente: { estado: 'menu', ts: 0 },
+      platosDelDia: { fecha: '', ids: [], desde: 0 },
       contabilidad: [],
       auditorias: [],
       categorias: [

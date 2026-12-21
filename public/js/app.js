@@ -38,6 +38,8 @@ const App = {
     this._iniciarInactividad();
     this.aplicarBranding();                       // logo y nombre guardados de la última sesión
 
+    Security.restaurarPantalla();                 // el monitor del cliente recupera su sesión tras apagar/recargar
+
     // Los datos del negocio solo se cargan con una sesión que el SERVIDOR confirme.
     const hayLocal = !!AuthService.session();
     const valida = hayLocal ? await Security.validar() : false;   // true | false | 'offline'

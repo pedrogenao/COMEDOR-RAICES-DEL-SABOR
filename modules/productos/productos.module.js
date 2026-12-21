@@ -46,6 +46,7 @@ const ProductosModule = {
             <option value="">Todas las categorías</option>
             ${cats.map(c => `<option value="${Helpers.esc(c.nombre)}">${Helpers.esc(c.nombre)}</option>`).join('')}
           </select>
+          ${AuthService.tiene('ventas.platosDelDia') ? `<button class="btn btn-outline btn-sm" onclick="PantallaModule.abrirPlatosDelDia()">Platos del día</button>` : ''}
           ${AuthService.tiene('productos.guardar') ? `<button class="btn btn-teal btn-sm" onclick="ProductosModule.formProducto()">+ Nuevo producto</button>` : ''}
         </div>
       </div>

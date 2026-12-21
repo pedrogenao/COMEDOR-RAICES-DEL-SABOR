@@ -452,6 +452,8 @@ const PERMISOS = [
   // Caja
   { id: 'caja.abrir',  modulo: 'cierreCaja', label: 'Abrir caja',  heredaDe: ['cierreCaja'] },
   { id: 'caja.cerrar', modulo: 'cierreCaja', label: 'Cerrar caja', heredaDe: ['cierreCaja'] },
+  // Pantalla del cliente
+  { id: 'ventas.platosDelDia', modulo: 'ventas', label: 'Elegir los platos del día que se destacan en la pantalla del cliente', heredaDe: ['ventas', 'productos'] },
   // Productos
   { id: 'productos.guardar',    modulo: 'productos', label: 'Crear, editar y activar/desactivar productos', heredaDe: ['productos'] },
   { id: 'productos.eliminar',   modulo: 'productos', label: 'Eliminar productos', heredaDe: ['productos'] },
@@ -529,5 +531,5 @@ const ROLE_META = {
   cocinera:   { icon: '🍳', desc: 'Consulta el panel y apoya en el punto de venta.' },
   delivery:   { icon: '🛵', desc: 'Consulta pedidos y entregas.' },
   limpieza:   { icon: '🧹', desc: 'Acceso básico al panel.' },
-  pantalla:   { icon: '📺', desc: 'Monitor para el cliente: cinta de precios, su pedido, la devuelta y el plato top del día.' }
+  pantalla:   { icon: '📺', desc: 'Monitor para el cliente: cinta de precios, su pedido, la devuelta, los platos del día y el top 3. La sesión no se cierra sola.' }
 };

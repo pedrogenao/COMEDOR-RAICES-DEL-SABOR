@@ -171,6 +171,48 @@ body.modo-pantalla .pc-screen { height: 100vh; min-height: 0; border-radius: 0; 
 .pc-vacio h2 { font-size: 1.8em; margin-bottom: 6px; }
 .pc-vacio p { color: rgba(255, 255, 255, .65); }
 
+/* ── PLATOS DEL DÍA: cinta vertical (pasa una vez, de abajo hacia arriba) ── */
+.pc-body.pc-dia { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.pc-spot { flex: 1; min-height: 0; display: flex; flex-direction: column; text-align: center; }
+.pc-spot-head { flex-shrink: 0; margin-bottom: clamp(8px, 1.2vw, 20px); }
+.pc-spot-badge {
+  display: inline-block; background: var(--pc-gold); color: var(--pc-ink); font-weight: 800; font-size: .8em;
+  letter-spacing: .14em; text-transform: uppercase; padding: .45em 1.3em; border-radius: 999px;
+}
+.pc-spot-head h2 { margin-top: .25em; font-size: clamp(30px, 4.2vw, 76px); font-weight: 800; letter-spacing: -.03em; line-height: 1; color: #fff; }
+.pc-spot-scroll {
+  position: relative; flex: 1 1 0; min-height: 0; overflow: hidden;
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 36px, #000 calc(100% - 36px), transparent 100%);
+          mask-image: linear-gradient(180deg, transparent 0, #000 36px, #000 calc(100% - 36px), transparent 100%);
+}
+.pc-spot-track {
+  width: min(1100px, 100%); margin: 0 auto; display: flex; flex-direction: column; gap: clamp(12px, 1.6vw, 26px);
+  padding: 8px 10px; box-sizing: border-box;
+  transform: translateY(var(--sp-desde, 100%));
+  animation: pcSpotPasa 40s linear 1 forwards; will-change: transform;
+}
+@keyframes pcSpotPasa { from { transform: translateY(var(--sp-desde, 100%)); } to { transform: translateY(var(--sp-hasta, -100%)); } }
+.pc-spot-card {
+  display: flex; align-items: center; justify-content: space-between; gap: 20px; text-align: left;
+  padding: clamp(16px, 2vw, 36px) clamp(20px, 2.6vw, 48px);
+  border-radius: 22px; border: 2px solid var(--pc-gold);
+  background: linear-gradient(150deg, rgba(245, 184, 61, .28), rgba(245, 184, 61, .08));
+  box-shadow: 0 0 0 6px rgba(245, 184, 61, .12), 0 16px 44px rgba(0, 0, 0, .35);
+}
+.pc-spot-name { font-size: clamp(22px, 2.8vw, 54px); font-weight: 800; letter-spacing: -.02em; line-height: 1.1; min-width: 0; }
+.pc-spot-price { font-size: clamp(26px, 3.4vw, 66px); font-weight: 800; color: var(--pc-gold); font-variant-numeric: tabular-nums; letter-spacing: -.02em; white-space: nowrap; }
+
+/* Selector de platos del día (cajero) */
+.pd-ayuda { color: var(--muted, #64758a); font-size: 13px; margin-bottom: 10px; }
+.pd-buscar { width: 100%; padding: 9px 12px; border: 1px solid #dbe3ec; border-radius: 10px; margin-bottom: 10px; font: inherit; }
+.pd-lista { max-height: 52vh; overflow-y: auto; }
+.pd-grupo { margin-bottom: 10px; }
+.pd-grupo-t { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted, #64758a); padding: 6px 2px; }
+.pd-item { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border: 1px solid #e3e8ee; border-radius: 10px; margin-bottom: 5px; cursor: pointer; }
+.pd-item:hover { background: #f6f8fb; }
+.pd-item .pd-n { flex: 1; font-weight: 600; }
+.pd-item input { width: 18px; height: 18px; }
+
 /* ── VENTA: platos + pedido ──────────────────────────────────────── */
 .pc-venta-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(320px, 1fr); gap: clamp(14px, 1.8vw, 30px); align-items: start; }
 .pc-panel { background: #fff; color: var(--pc-ink); border-radius: 20px; padding: clamp(16px, 1.8vw, 30px); box-shadow: 0 16px 50px rgba(0, 0, 0, .3); }
@@ -253,6 +295,8 @@ body.modo-pantalla .pc-ticket { top: 18px; }
 /* Sin movimiento si la persona lo pidió: la cinta se desliza con el dedo */
 @media (prefers-reduced-motion: reduce) {
   .pc-rib-track, .pc-vtrack { animation: none !important; }
+  .pc-spot-track { transform: none; animation: none !important; }
+  .pc-spot-scroll { overflow-y: auto; }
   .pc-vscroll { overflow-y: auto; }
   .pc-vclone { display: none; }
   .pc-ribbon { overflow-x: auto; }

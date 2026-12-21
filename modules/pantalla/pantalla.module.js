@@ -3,15 +3,21 @@
    Monitor para el cliente (usuario con rol «Pantalla de cliente», p. ej. «anuncion»).
 
    Qué muestra:
-     · MENÚ      → cinta de precios en movimiento, «Plato top del día» y todos los
-                   platos con su precio, ordenados por categoría.
+     · MENÚ      → cinta de precios en movimiento, «Top 3 del día» y todas las
+                   categorías con sus platos subiendo en vertical.
+     · PLATOS DEL DÍA → si el cajero eligió platos del día, pasan resaltados en una
+                   cinta vertical (de abajo hacia arriba); cuando ya pasó el último,
+                   sigue el menú normal y después vuelven a pasar, en ciclo.
+                   (Si el cajero toca una categoría o vende, SIEMPRE manda la venta.)
      · VENTA     → cuando el cajero toca una categoría o agrega platos: los platos de
                    esa categoría, el pedido del cliente, el total, con cuánto paga
                    y la DEVUELTA.
      · GRACIAS   → al guardar la venta: resumen unos segundos y vuelve al MENÚ
-                   (con el plato top del día actualizado).
+                   (con el top 3 actualizado).
 
    Cómo se enteran los dos equipos:
+     Todo se actualiza solo (tiempo real + revisión cada 5 s); nunca hay que refrescar.
+     La sesión del monitor no se cierra: solo con el botón de apagado de esta pantalla.
      El cajero publica su estado en la colección «pantallaCliente» (Supabase) y,
      si el monitor está abierto en el mismo navegador, también por BroadcastChannel
      (instantáneo). El monitor solo LEE; nunca cobra ni modifica ventas.
@@ -22,6 +28,11 @@ const PantallaModule = {
   _bc: null,
   _reloj: null,
   _graciasMs: 9000,          // cuánto se ve la pantalla de «Gracias»
+  _menuMs: 120000,           // tiempo de menú normal entre una pasada de platos del día y la siguiente
+  _velPlatos: 60,            // velocidad de la cinta de platos del día (px por segundo)
+  _fase: 'menu', _faseTs: 0, _selloFase: '',
+  _modoVisto: null,
+  _firmaMarca: '',
   _visto: { ts: 0, desde: 0 },
   _firmaCuerpo: '',
   _firmaCinta: '',
@@ -113,10 +124,7 @@ const PantallaModule = {
   render() {
     const empresa = (DB.get('empresa') || {});
     const nombre = (empresa.nombre || 'Nuestro comedor').trim();
-    const logo = empresa.logo || '';
-    const marca = logo
-      ? `<img src="${Helpers.esc(logo)}" alt="" class="pc-logo-img">`
-      : `<span class="pc-logo-txt">${Helpers.esc(nombre.split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase() || 'RS')}</span>`;
+    const marca = this._marcaHtml(empresa);
     return `
     <div class="pc-screen" id="pcScreen">
       <header class="pc-head">
@@ -128,7 +136,7 @@ const PantallaModule = {
           <div class="pc-clock" id="pcClock"></div>
           <div class="pc-tools">
             <button type="button" class="pc-tool" onclick="PantallaModule.pantallaCompleta()" title="Pantalla completa" aria-label="Pantalla completa">⛶</button>
-            ${App.esPantalla() ? `<button type="button" class="pc-tool" onclick="App.logout()" title="Cerrar sesión" aria-label="Cerrar sesión">⏻</button>` : ''}
+            ${App.esPantalla() ? `<button type="button" class="pc-tool" onclick="PantallaModule.cerrarSesion()" title="Cerrar sesión" aria-label="Cerrar sesión">⏻</button>` : ''}
           </div>
         </div>
       </header>
@@ -137,11 +145,46 @@ const PantallaModule = {
     </div>`;
   },
 
+  _marcaHtml(empresa) {
+    const nombre = ((empresa && empresa.nombre) || 'Nuestro comedor').trim();
+    const logo = (empresa && empresa.logo) || '';
+    return logo
+      ? `<img src="${Helpers.esc(logo)}" alt="" class="pc-logo-img">`
+      : `<span class="pc-logo-txt">${Helpers.esc(nombre.split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase() || 'RS')}</span>`;
+  },
+
+  // Nombre y logo se actualizan solos si el administrador los cambia
+  _pintarMarca() {
+    const e = DB.get('empresa') || {};
+    const firma = (e.nombre || '') + '|' + (e.logo || '').length;
+    if (firma === this._firmaMarca) return;
+    this._firmaMarca = firma;
+    const lg = document.querySelector('.pc-logo');
+    const nb = document.querySelector('.pc-brand-txt b');
+    if (lg) lg.innerHTML = this._marcaHtml(e);
+    if (nb) nb.textContent = (e.nombre || 'Nuestro comedor').trim();
+  },
+
+  // La sesión del monitor solo termina aquí, a propósito (pide confirmación por si se toca sin querer)
+  cerrarSesion() {
+    if (!confirm('¿Cerrar la sesión de esta pantalla?\nTendrá que iniciar sesión de nuevo para volver a mostrar el menú.')) return;
+    App.logout();
+  },
+
   init() {
     this._firmaCuerpo = '';
+    this._firmaMarca = '';
+    this._modoVisto = null;
     this._firmaCinta = '';
     this._visto = { ts: 0, desde: 0 };
     this._conectarCanal();
+    if (!this._enlaces) {
+      this._enlaces = true;
+      const ya = () => { if (Router.currentRoute === 'pantalla') this._vigilarDatos(); };
+      window.addEventListener('online', ya);
+      window.addEventListener('focus', ya);
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') ya(); });
+    }
     this._iniciarReloj();
     this._mantenerEncendida();
     this.actualizar();
@@ -152,7 +195,14 @@ const PantallaModule = {
     try {
       this._bcRx = new BroadcastChannel('mcs_pantalla');
       this._bcRx.onmessage = (ev) => {
-        if (Router.currentRoute !== 'pantalla' || !ev.data || !ev.data.estado) return;
+        if (Router.currentRoute !== 'pantalla' || !ev.data) return;
+        if (ev.data.platosDelDia) {                     // el cajero cambió los platos del día
+          DB.collections.platosDelDia = ev.data.platosDelDia;
+          this._topCache = { clave: '', valor: null };
+          this.actualizar();
+          return;
+        }
+        if (!ev.data.estado) return;
         DB.collections.pantallaCliente = ev.data;      // instantáneo; Supabase confirma después
         this.actualizar();
       };
@@ -174,10 +224,23 @@ const PantallaModule = {
       // «Gracias» vencido → volver al menú (se revisa cada segundo); lo demás, cada 15 s
       const est = DB.get('pantallaCliente') || {};
       this._n = (this._n || 0) + 1;
-      if (est.estado === 'gracias' || this._n % 15 === 0) this.actualizar();
+      // Cambio entre «platos del día» y menú normal (solo si no hay una venta en curso)
+      const enMenu = est.estado !== 'venta' && est.estado !== 'gracias';
+      if (est.estado === 'gracias' || this._n % 15 === 0 || (enMenu && this._modoMenu() !== this._modoVisto)) this.actualizar();
+      // TIEMPO REAL: además del canal en vivo, cada 5 s se comparan los cambios con el servidor,
+      // aunque la ventana esté tapada. Así el monitor nunca necesita recargarse.
+      if (this._n % 5 === 0) this._vigilarDatos();
     };
     tick();
     this._reloj = setInterval(tick, 1000);
+  },
+
+  _vigilarDatos() {
+    try {
+      if (!DB._ready) return;
+      if (!DB._channel) DB._suscribirRealtime(); else DB._asegurarCanal();
+      DB.resync();
+    } catch (e) { /* ignorar */ }
   },
 
   async _mantenerEncendida() {
@@ -214,14 +277,68 @@ const PantallaModule = {
     return 'RD$ ' + v.toLocaleString('es-DO', { minimumFractionDigits: Number.isInteger(v) ? 0 : 2, maximumFractionDigits: 2 });
   },
 
+  // ── PLATOS DEL DÍA (los elige el cajero; valen solo para hoy) ─────────
+  _cfgPlatosDia() {
+    const c = DB.get('platosDelDia');
+    if (!c || !Array.isArray(c.ids) || !c.ids.length || c.fecha !== Helpers.todayLocalISO()) return null;
+    return c;
+  },
+
+  _platosDelDia() {
+    const c = this._cfgPlatosDia();
+    if (!c) return [];
+    const ids = new Set(c.ids);
+    return this._productosActivos().filter(p => ids.has(p.id))
+      .sort((a, b) => String(a.nombre).localeCompare(String(b.nombre), 'es'));
+  },
+
+  // 'platos' = cinta vertical de platos del día · 'menu' = menú normal.
+  // «platos» dura hasta que pasa el ÚLTIMO plato (lo avisa la animación); luego viene el menú
+  // normal durante _menuMs y vuelve a pasar. Al guardar una selección nueva arranca de inmediato.
+  _modoMenu() {
+    const c = this._cfgPlatosDia();
+    if (!c || !this._platosDelDia().length) { this._fase = 'menu'; this._selloFase = ''; return 'menu'; }
+    const sello = (c.desde || 0) + '|' + c.ids.join(',');
+    const ahora = Date.now();
+    if (this._selloFase !== sello) { this._selloFase = sello; this._fase = 'platos'; this._faseTs = ahora; }
+    else if (this._fase === 'menu' && ahora - this._faseTs > this._menuMs) { this._fase = 'platos'; this._faseTs = ahora; }
+    else if (this._fase === 'platos' && ahora - this._faseTs > 20 * 60000) { this._fase = 'menu'; this._faseTs = ahora; } // seguro
+    return this._fase;
+  },
+
+  _terminarPasada() {
+    if (this._fase !== 'platos') return;
+    this._fase = 'menu';
+    this._faseTs = Date.now();
+    this.actualizar();
+  },
+
+  // Mide la cinta y la arranca; al salir el último plato termina la pasada.
+  _ajustarPlatos() {
+    const caja = document.getElementById('pcSpotScroll');
+    const pista = document.getElementById('pcSpotTrack');
+    if (!caja || !pista) return;
+    const alto = caja.clientHeight, largo = pista.offsetHeight;
+    const seg = Math.max(10, Math.round((alto + largo) / this._velPlatos));
+    pista.style.setProperty('--sp-desde', alto + 'px');
+    pista.style.setProperty('--sp-hasta', (-largo) + 'px');
+    pista.style.animationDuration = seg + 's';
+    const fin = () => { if (this._pasadaId === marca) { this._pasadaId = 0; this._terminarPasada(); } };
+    const marca = this._pasadaId = Date.now() + Math.random();
+    pista.addEventListener('animationend', fin, { once: true });
+    setTimeout(fin, seg * 1000 + 1500);          // respaldo (por si la animación está desactivada)
+  },
+
   // Los 3 platos más vendidos HOY (sin contar bebidas ni facturas anuladas).
   // No se muestran cantidades. Si aún hay menos de 3 con ventas, se completa con
-  // los «Platos del día» de la casa; sin ventas, se muestran solo esos.
+  // los platos del día (los elegidos y, si no hay, la categoría «Plato del día»).
   topDelDia() {
     const hoy = Helpers.todayLocalISO();
     const facturas = DB.get('facturas') || [];
     const prods = this._productosActivos();
-    const clave = hoy + '|' + facturas.length + '|' + (facturas.length ? facturas[facturas.length - 1].id : 0) + '|' + prods.length;
+    const cfg = this._cfgPlatosDia();
+    const clave = hoy + '|' + facturas.length + '|' + ((DB._updatedAt && DB._updatedAt.facturas) || '') + '|' + prods.length +
+      '|' + (cfg ? cfg.ids.join(',') : '');
     if (this._topCache.clave === clave) return this._topCache.valor;
 
     const porId = new Map(prods.map(p => [p.id, p]));
@@ -244,8 +361,9 @@ const PantallaModule = {
     const lista = orden.slice(0, 3).map(c => c.p);
     const hayVentas = lista.length > 0;
     if (lista.length < 3) {
-      prods.filter(p => /plato del d[ií]a/i.test(p.categoria || '') && !lista.some(x => x.id === p.id))
-        .slice(0, 3 - lista.length).forEach(p => lista.push(p));
+      const sug = this._platosDelDia();
+      const base = sug.length ? sug : prods.filter(p => /plato del d[ií]a/i.test(p.categoria || ''));
+      base.filter(p => !lista.some(x => x.id === p.id)).slice(0, 3 - lista.length).forEach(p => lista.push(p));
     }
     const valor = lista.length ? { lista, etiqueta: hayVentas ? 'Top 3 del día' : 'Platos del día' } : null;
     this._topCache = { clave, valor };
@@ -258,6 +376,7 @@ const PantallaModule = {
     if (!cuerpo) return;
 
     this._pintarCinta();
+    this._pintarMarca();
 
     let est = DB.get('pantallaCliente') || { estado: 'menu' };
     // Marca cuándo se vio por primera vez este estado (para el tiempo del «Gracias»)
@@ -268,18 +387,30 @@ const PantallaModule = {
     else if (est.estado === 'venta' && edad > 1800000) est = { estado: 'menu' };
 
     const top = this.topDelDia();
-    const firma = JSON.stringify([est, top ? top.lista.map(p => p.id) : 0,
-      this._productosActivos().map(p => [p.id, p.nombre, p.precio, p.categoria]),
-      this._categorias().map(c => [c.id, c.nombre, c.color, c.icono])]);
+    // Una venta en curso (o el «Gracias») SIEMPRE manda sobre los platos del día
+    const modo = (est.estado === 'venta' || est.estado === 'gracias') ? null : this._modoMenu();
+    this._modoVisto = modo;
+    const dia = modo === 'platos' ? this._platosDelDia() : [];
+    // Mientras pasan los platos del día solo importan ellos: si llega otro cambio (una venta, etc.)
+    // la cinta no se reinicia.
+    const firma = modo === 'platos'
+      ? JSON.stringify([est, modo, dia.map(p => [p.id, p.nombre, p.precio, p.categoria]), this._categorias().map(c => [c.id, c.color])])
+      : JSON.stringify([est, modo, top ? top.lista.map(p => p.id) : 0,
+        (this._cfgPlatosDia() || {}).ids || 0,
+        this._productosActivos().map(p => [p.id, p.nombre, p.precio, p.categoria]),
+        this._categorias().map(c => [c.id, c.nombre, c.color, c.icono])]);
     if (firma === this._firmaCuerpo) return;
     this._firmaCuerpo = firma;
 
     const vista = est.estado === 'venta' ? this._vistaVenta(est)
       : est.estado === 'gracias' ? this._vistaGracias(est)
+      : modo === 'platos' && dia.length ? this._vistaPlatosDia(dia)
       : this._vistaMenu(top);
-    cuerpo.className = 'pc-body pc-' + (est.estado === 'venta' ? 'venta' : est.estado === 'gracias' ? 'gracias' : 'menu');
+    cuerpo.className = 'pc-body pc-' + (est.estado === 'venta' ? 'venta' : est.estado === 'gracias' ? 'gracias'
+      : (modo === 'platos' && dia.length) ? 'dia' : 'menu');
     cuerpo.innerHTML = vista;
     this._ajustarMovimiento();
+    this._ajustarPlatos();
   },
 
   // Velocidad constante (px/seg) sin importar cuántos platos haya; quieta si todo cabe.
@@ -361,7 +492,8 @@ const PantallaModule = {
 
     const tarjetas = grupos.filter(g => g.lista.length).map(g => {
       const lista = g.lista.slice().sort((a, b) => String(a.nombre).localeCompare(String(b.nombre), 'es'));
-      const esTop = (p) => top && top.lista.some(t => t.id === p.id);
+      const dia = new Set(this._platosDelDia().map(p => p.id));
+      const esTop = (p) => (top && top.lista.some(t => t.id === p.id)) || dia.has(p.id);
       return `
       <section class="pc-cat" style="--cat:${Helpers.esc(g.cat.color || '#1f8a9e')}">
         <h3>${Helpers.esc(g.cat.nombre)}</h3>
@@ -383,6 +515,82 @@ const PantallaModule = {
           <div class="pc-vset pc-vclone" aria-hidden="true"><div class="pc-menu-grid">${tarjetas}</div></div>
         </div>
       </div>`;
+  },
+
+  // ── PLATOS DEL DÍA (resaltados) ─────────────────────────────────────
+  _vistaPlatosDia(lista) {
+    const cats = this._categorias();
+    const tarjetas = lista.map(p => {
+      const c = cats.find(x => x.nombre === p.categoria);
+      return `<div class="pc-spot-card" style="--cat:${Helpers.esc((c && c.color) || '#f5b83d')}">
+        <div class="pc-spot-name">${Helpers.esc(p.nombre)}</div>
+        <div class="pc-spot-price">${this._precio(p.precio)}</div>
+      </div>`;
+    }).join('');
+    return `
+      <section class="pc-spot" aria-label="Platos del día">
+        <div class="pc-spot-head"><span class="pc-spot-badge">Hoy en nuestro menú</span><h2>Platos del día</h2></div>
+        <div class="pc-spot-scroll" id="pcSpotScroll">
+          <div class="pc-spot-track" id="pcSpotTrack">${tarjetas}</div>
+        </div>
+      </section>`;
+  },
+
+  // ── ELEGIR LOS PLATOS DEL DÍA (lo usa el cajero / administrador) ─────
+  abrirPlatosDelDia() {
+    if (!AuthService.tiene('ventas.platosDelDia')) { Toast.show('No tienes permiso para elegir los platos del día.', 'err'); return; }
+    const cats = this._categorias();
+    const prods = this._productosActivos();
+    const actual = new Set((this._cfgPlatosDia() || { ids: [] }).ids);
+    const nombres = new Set(cats.map(c => c.nombre));
+    const grupos = cats.map(c => ({ nombre: c.nombre, lista: prods.filter(p => p.categoria === c.nombre) }));
+    const sueltos = prods.filter(p => !nombres.has(p.categoria));
+    if (sueltos.length) grupos.push({ nombre: 'Otros', lista: sueltos });
+    const orden = (l) => l.slice().sort((a, b) => String(a.nombre).localeCompare(String(b.nombre), 'es'));
+
+    Modal.open(`
+      <div class="modal-head"><h3>Platos del día</h3><button class="modal-close" onclick="Modal.close()">✕</button></div>
+      <div class="modal-body">
+        <p class="pd-ayuda">Marca los platos de hoy. En la pantalla del cliente pasarán resaltados, en cinta vertical; cuando pase el último sigue el menú normal. Valen solo para hoy.</p>
+        <input id="pdBuscar" class="pd-buscar" placeholder="Buscar plato…" oninput="PantallaModule.filtrarPlatosDelDia()">
+        <div class="pd-lista">
+          ${grupos.filter(g => g.lista.length).map(g => `
+            <div class="pd-grupo"><div class="pd-grupo-t">${Helpers.esc(g.nombre)}</div>
+              ${orden(g.lista).map(p => `
+              <label class="pd-item" data-n="${Helpers.esc(String(p.nombre).toLowerCase())}">
+                <input type="checkbox" class="pd-chk" value="${p.id}" ${actual.has(p.id) ? 'checked' : ''}>
+                <span class="pd-n">${Helpers.esc(p.nombre)}</span><b>${this._precio(p.precio)}</b>
+              </label>`).join('')}
+            </div>`).join('') || '<p class="pd-ayuda">No hay productos activos.</p>'}
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-outline" onclick="PantallaModule.guardarPlatosDelDia(true)">Quitar todos</button>
+        <button class="btn btn-outline" onclick="Modal.close()">Cancelar</button>
+        <button class="btn btn-teal" onclick="PantallaModule.guardarPlatosDelDia()">Guardar</button>
+      </div>`, true);
+  },
+
+  filtrarPlatosDelDia() {
+    const q = (document.getElementById('pdBuscar')?.value || '').trim().toLowerCase();
+    document.querySelectorAll('.pd-item').forEach(el => { el.style.display = !q || el.dataset.n.includes(q) ? '' : 'none'; });
+    document.querySelectorAll('.pd-grupo').forEach(g => {
+      g.style.display = [...g.querySelectorAll('.pd-item')].some(i => i.style.display !== 'none') ? '' : 'none';
+    });
+  },
+
+  guardarPlatosDelDia(quitarTodos) {
+    if (!AuthService.tiene('ventas.platosDelDia')) return;
+    const ids = quitarTodos ? [] : [...document.querySelectorAll('.pd-chk:checked')].map(e => Number(e.value));
+    const cfg = { fecha: Helpers.todayLocalISO(), ids, desde: Date.now() };
+    DB.save('platosDelDia', cfg);
+    this._topCache = { clave: '', valor: null };
+    try {
+      if (!this._bc && 'BroadcastChannel' in window) this._bc = new BroadcastChannel('mcs_pantalla');
+      if (this._bc) this._bc.postMessage({ platosDelDia: cfg });
+    } catch (e) { /* ignorar */ }
+    Modal.close();
+    Toast.show(ids.length ? `${ids.length} plato(s) del día publicados en la pantalla del cliente.` : 'Platos del día quitados de la pantalla.');
   },
 
   // ── VENTA (categoría + pedido + total + devuelta) ───────────────────

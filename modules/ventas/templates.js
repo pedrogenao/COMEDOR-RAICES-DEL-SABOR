@@ -24,7 +24,10 @@ const VentasTemplates = {
         <div class="panel">
           <div class="panel-head">
             <div><h3> Productos</h3><div class="desc">Toca un producto para añadirlo<span id="posDispInfo"></span></div></div>
-            <div class="search-box"><input id="posSearch" placeholder="Buscar producto…" oninput="VentasModule.renderProdList()"></div>
+            <div class="toolbar">
+              ${AuthService.tiene('ventas.platosDelDia') ? '<button class="btn btn-outline btn-sm" onclick="PantallaModule.abrirPlatosDelDia()" title="Platos que se destacan en la pantalla del cliente">Platos del día</button>' : ''}
+              <div class="search-box"><input id="posSearch" placeholder="Buscar producto…" oninput="VentasModule.renderProdList()"></div>
+            </div>
           </div>
 
           <!-- CONTENEDOR DE CATEGORÍAS MEJORADO -->

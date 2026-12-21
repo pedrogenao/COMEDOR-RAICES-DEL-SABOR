@@ -23,6 +23,9 @@ const MAX_INTENTOS = 4;      // intentos fallidos por usuario y por día
 const MAX_IP = 20;           // intentos fallidos por red/IP y por día (bloqueo de 1 hora)
 const PAUSA_ADMIN_MIN = 15;  // el administrador NUNCA se bloquea para siempre: pausa corta que se levanta sola
 const SESION_HORAS = 12;
+// El monitor del cliente (rol «pantalla») queda encendido todo el tiempo: su sesión dura un año
+// y se renueva cada vez que la pantalla se abre. Solo termina al cerrar sesión desde la pantalla.
+const SESION_PANTALLA_HORAS = 24 * 365;
 const TZ = "America/Santo_Domingo";
 const PBKDF2_ITER = 100000;
 
@@ -313,7 +316,7 @@ async function accionLogin(req: Request, b: any, ip: string) {
   }
 
   const token = hex(crypto.getRandomValues(new Uint8Array(32)));
-  const expira = new Date(Date.now() + SESION_HORAS * 3600000).toISOString();
+  const expira = new Date(Date.now() + (u.role === "pantalla" ? SESION_PANTALLA_HORAS : SESION_HORAS) * 3600000).toISOString();
   await db.from("app_sessions").insert({ token_hash: await sha256(token), username, ip, user_agent: ua, expires_at: expira });
 
   const conocidas: string[] = ls?.known_ips || [];
@@ -334,6 +337,9 @@ async function accionLogin(req: Request, b: any, ip: string) {
 async function accionWhoami(req: Request) {
   const s = await sesionDe(req);
   if (!s) return resp(req, { ok: false, msg: "Sesión no válida." }, 401);
+  if (s.user.role === "pantalla") {
+    await db.from("app_sessions").update({ expires_at: new Date(Date.now() + SESION_PANTALLA_HORAS * 3600000).toISOString() }).eq("token_hash", s.tokenHash);
+  }
   return resp(req, { ok: true, session: sesionPublica(s.username, s.user) });
 }
 

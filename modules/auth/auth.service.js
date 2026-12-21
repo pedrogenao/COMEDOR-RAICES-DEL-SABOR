@@ -121,6 +121,7 @@ const AuthService = {
 
     const session = { ...r.session, permVer: this.version() };
     sessionStorage.setItem('mcs_session', JSON.stringify(session));
+    Security.recordarPantalla(r.token, session);   // solo el rol «Pantalla de cliente»
     return { ok: true, session };
   },
 

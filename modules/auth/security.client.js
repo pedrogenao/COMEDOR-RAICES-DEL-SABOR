@@ -12,6 +12,31 @@ const Security = {
   setToken(t) { try { sessionStorage.setItem('mcs_token', t); } catch (e) { /* ignorar */ } },
   limpiar() {
     try { sessionStorage.removeItem('mcs_token'); sessionStorage.removeItem('mcs_session'); } catch (e) { /* ignorar */ }
+    try { localStorage.removeItem(this._PANTALLA_KEY); } catch (e) { /* ignorar */ }
+  },
+
+  // ── MONITOR DEL CLIENTE: la sesión no se pierde ──────────────────────
+  // El resto de usuarios guarda su sesión solo en la pestaña (se borra al cerrarla).
+  // El monitor la guarda también en este equipo: si se apaga la PC, se cierra el
+  // navegador o se recarga la página, vuelve a abrir solo, sin pedir clave.
+  // Solo se borra al cerrar sesión desde la propia pantalla (botón de apagado).
+  _PANTALLA_KEY: 'mcs_pantalla_auth',
+
+  recordarPantalla(token, session) {
+    try {
+      if (session && session.role === 'pantalla') localStorage.setItem(this._PANTALLA_KEY, JSON.stringify({ token, session }));
+    } catch (e) { /* ignorar */ }
+  },
+
+  restaurarPantalla() {
+    try {
+      if (sessionStorage.getItem('mcs_token')) return;
+      const g = JSON.parse(localStorage.getItem(this._PANTALLA_KEY) || 'null');
+      if (g && g.token && g.session && g.session.role === 'pantalla') {
+        sessionStorage.setItem('mcs_token', g.token);
+        sessionStorage.setItem('mcs_session', JSON.stringify(g.session));
+      }
+    } catch (e) { /* ignorar */ }
   },
 
   // Llamada a la función segura. Devuelve siempre un objeto { ok, ... }.
