@@ -99,6 +99,9 @@ const FacturaDetailModule = {
             `).join('')}
           </tbody>
           <tfoot>
+            ${Number(f.delivery) > 0 ? `
+            <tr><td colspan="3" style="text-align:right;border-top:2px solid var(--line)">Monto platos</td><td style="text-align:right;border-top:2px solid var(--line)">${Helpers.fmt(f.subtotal != null ? f.subtotal : f.total - f.delivery)}</td></tr>
+            <tr><td colspan="3" style="text-align:right">Monto delivery</td><td style="text-align:right">${Helpers.fmt(f.delivery)}</td></tr>` : ''}
             <tr><td colspan="3" style="text-align:right;font-weight:600;border-top:2px solid var(--line)">TOTAL</td>
             <td style="text-align:right;font-weight:700;border-top:2px solid var(--line)">${Helpers.fmt(f.total)}</td></tr>
           </tfoot>
@@ -412,6 +415,7 @@ const FacturaDetailModule = {
       if (subtotalEl) subtotalEl.textContent = Helpers.fmt(subtotal);
     });
     
+    nuevoTotal += Number(this._facturaOriginal?.delivery) || 0;   // el delivery de la factura se conserva
     const totalActual = this._facturaOriginal?.total || 0;
     const diferencia = nuevoTotal - totalActual;
     
@@ -477,6 +481,7 @@ const FacturaDetailModule = {
 
     if (error) return;
 
+    total += Number(facturaOriginal.delivery) || 0;               // el delivery de la factura se conserva
     const totalActual = facturaOriginal.total;
     const diferencia = total - totalActual;
     let mensajeConfirmacion = `¿Guardar los cambios?\n\nTotal actual: ${Helpers.fmt(totalActual)}\nNuevo total: ${Helpers.fmt(total)}\nDiferencia: ${Helpers.fmt(diferencia)}`;
@@ -522,7 +527,9 @@ const FacturaDetailModule = {
       clienteId: cliente?.id || null,
       clienteNombre: cliente?.nombre || 'Cliente general',
       items: nuevosItems,
-      subtotal: total,
+      subtotal: total - (Number(facturaOriginal.delivery) || 0),
+      delivery: Number(facturaOriginal.delivery) || 0,
+      conDelivery: (Number(facturaOriginal.delivery) || 0) > 0,
       total: total,
       metodo: metodo,
       estado: metodo === 'credito' ? 'pendiente' : 'pagada',

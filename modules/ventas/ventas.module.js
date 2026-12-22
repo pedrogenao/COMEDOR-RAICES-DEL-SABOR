@@ -7,6 +7,27 @@ const VentasModule = {
   cart: [],
   payMethod: 'efectivo',
   cartClienteId: null,
+  delivery: false,          // ¿el pedido actual es con delivery?
+
+  // ── DELIVERY: el precio por pedido lo fija el administrador en Configuración ──
+  _precioDelivery() { return Math.max(0, Number((DB.get('empresa') || {}).deliveryPrecio) || 0); },
+  _subtotalCart(cart) { return (cart || this.cart).reduce((a, c) => a + c.precio * c.cantidad, 0); },
+  _montoDelivery() { return (this.delivery && this.cart.length) ? this._precioDelivery() : 0; },
+  _totalVenta() { return this._subtotalCart() + this._montoDelivery(); },
+  _totalEspera(e) { return this._subtotalCart(e.cart) + (Number(e.deliveryMonto) || 0); },
+
+  setDelivery(v) {
+    if (v && this._precioDelivery() <= 0) {
+      const chk = document.getElementById('posDelivery');
+      if (chk) chk.checked = false;
+      this.delivery = false;
+      return Toast.show('Aún no hay precio de delivery. El administrador lo configura en Configuración.', 'warn');
+    }
+    this.delivery = !!v;
+    this.renderTotals();
+    this.calcularVuelto();
+  },
+
   pagoCon: 0,
   categoriaSeleccionada: null,
 
@@ -173,15 +194,19 @@ const VentasModule = {
 
   cancelarVenta() {
     this.cart = [];
+    this.delivery = false;
+    const chk = document.getElementById('posDelivery'); if (chk) chk.checked = false;
     this.renderCart();
   },
 
   renderTotals() {
-    const subtotal = this.cart.reduce((a, c) => a + c.precio * c.cantidad, 0);
+    const subtotal = this._subtotalCart();
+    const envio = this._montoDelivery();
     document.getElementById('totalsBox').innerHTML = `
       <div class="totals-row"><span>Artículos</span><span>${this.cart.reduce((a, c) => a + c.cantidad, 0)}</span></div>
-      <div class="totals-row"><span>Subtotal</span><span>${Helpers.fmt(subtotal)}</span></div>
-      <div class="totals-row grand"><span>Total a pagar</span><span>${Helpers.fmt(subtotal)}</span></div>`;
+      <div class="totals-row"><span>Monto platos</span><span>${Helpers.fmt(subtotal)}</span></div>
+      ${envio > 0 ? `<div class="totals-row"><span>Monto delivery</span><span>${Helpers.fmt(envio)}</span></div>` : ''}
+      <div class="totals-row grand"><span>Total a pagar</span><span>${Helpers.fmt(subtotal + envio)}</span></div>`;
   },
 
   setPay(m) {
@@ -194,7 +219,7 @@ const VentasModule = {
   },
 
   calcularVuelto() {
-    const total = this.cart.reduce((a, c) => a + c.precio * c.cantidad, 0);
+    const total = this._totalVenta();
     const pago = parseFloat(document.getElementById('pagoCon')?.value) || 0;
     const vuelto = pago - total;
     const el = document.getElementById('vueltoDisplay');
@@ -211,14 +236,14 @@ const VentasModule = {
 
     if (this.payMethod === 'credito') {
       if (!cliente) return Toast.show('Selecciona un cliente para venta a crédito.', 'err');
-      const total = this.cart.reduce((a, c) => a + c.precio * c.cantidad, 0);
+      const total = this._totalVenta();
       if (cliente.saldoCredito + total > cliente.limiteCredito) {
         return Toast.show(`El cliente excede su límite de crédito. Límite: ${Helpers.fmt(cliente.limiteCredito)}, Saldo actual: ${Helpers.fmt(cliente.saldoCredito)}`, 'err');
       }
     }
 
     if (this.payMethod === 'efectivo') {
-      const total = this.cart.reduce((a, c) => a + c.precio * c.cantidad, 0);
+      const total = this._totalVenta();
       const pago = parseFloat(document.getElementById('pagoCon')?.value) || 0;
       if (pago < total) return Toast.show('El pago es insuficiente.', 'err');
     }
@@ -241,7 +266,7 @@ const VentasModule = {
   _abrirModalTransferencia() {
     if (!App.requiereCajaAbierta()) return;
     const cuentas = (DB.get('cuentas') || []).filter(c => c.activa !== false);
-    const total = this.cart.reduce((a, c) => a + c.precio * c.cantidad, 0);
+    const total = this._totalVenta();
 
     if (!cuentas.length) {
       return Toast.show('No hay cuentas activas. Configura al menos una en "Cuentas para Transferencias".', 'err');
@@ -395,6 +420,7 @@ const VentasModule = {
       nota: 'Esperando confirmación de transferencia — ' + notaCuenta,
       cart: this.cart.map(c => ({ ...c })),
       cartClienteId: this.cartClienteId,
+      deliveryMonto: this._montoDelivery(),
       payMethod: 'transferencia',
       pagoCon: 0,
       esperaTransferencia: true,
@@ -403,6 +429,7 @@ const VentasModule = {
     DB.save('enEspera', enEspera);
     Toast.show('Venta en espera. Confírmala cuando llegue la transferencia a ' + datosCuenta.banco + '.', 'warn');
     this.cart = [];
+    this.delivery = false;
     this.cartClienteId = null;
     this.pagoCon = 0;
     this.payMethod = 'efectivo';
@@ -429,6 +456,7 @@ const VentasModule = {
       clienteId: e.cartClienteId,
       payMethod: 'transferencia',
       datosPago: e.datosPago || null,
+      delivery: Number(e.deliveryMonto) || 0,
       resetCarrito: false
     });
 
@@ -449,7 +477,7 @@ const VentasModule = {
 
   _abrirModalTarjeta() {
     if (!App.requiereCajaAbierta()) return;
-    const total = this.cart.reduce((a, c) => a + c.precio * c.cantidad, 0);
+    const total = this._totalVenta();
     Modal.open(`
       <div class="modal-head"><h3>Pago con tarjeta</h3><button class="modal-close" onclick="Modal.close()">✕</button></div>
       <div class="modal-body">
@@ -509,6 +537,9 @@ const VentasModule = {
     const datosPago = opts.datosPago || null;
 
     const subtotal = cart.reduce((a, c) => a + c.precio * c.cantidad, 0);
+    // Delivery: monto cobrado por este pedido (0 si no es con delivery)
+    const delivery = opts.delivery !== undefined ? (Number(opts.delivery) || 0) : this._montoDelivery();
+    const totalVenta = subtotal + delivery;
     // ⭐ FIX: usar el valor de retorno directo de nextSeq como ID
     const facturaSeq = DB.nextSeq('factura');
     const numero = 'F-' + String(facturaSeq).padStart(4, '0');
@@ -518,7 +549,7 @@ const VentasModule = {
     let vuelto = 0;
     if (payMethod === 'efectivo') {
       pagoCon = parseFloat(document.getElementById('pagoCon')?.value) || 0;
-      vuelto = Math.max(0, pagoCon - subtotal);
+      vuelto = Math.max(0, pagoCon - totalVenta);
     }
 
     const factura = {
@@ -534,8 +565,10 @@ const VentasModule = {
         precio: c.precio,
         subtotal: c.precio * c.cantidad
       })),
-      subtotal,
-      total: subtotal,
+      subtotal,                       // monto de los platos
+      delivery,                       // monto del delivery (0 = sin delivery)
+      conDelivery: delivery > 0,
+      total: totalVenta,
       metodo: payMethod,
       datosPago,
       estado: payMethod === 'credito' ? 'pendiente' : 'pagada',
@@ -596,6 +629,7 @@ const VentasModule = {
 
     if (opts.resetCarrito !== false) {
       this.cart = [];
+      this.delivery = false;
       this.cartClienteId = null;
       this.pagoCon = 0;
       this.init();
@@ -605,6 +639,7 @@ const VentasModule = {
     AuditoriasModule.registrar('Venta creada', {
       factura: factura.numero,
       total: factura.total,
+      delivery: factura.delivery || 0,
       metodo: factura.metodo,
       cliente: factura.clienteNombre,
       items: factura.items.length
@@ -621,7 +656,7 @@ const VentasModule = {
     const itemsFactura = factura.items.map(i => i.productoId).sort();
     
     const enEsperaFiltrado = enEspera.filter(e => {
-      const totalEspera = e.cart.reduce((a, c) => a + c.precio * c.cantidad, 0);
+      const totalEspera = this._totalEspera(e);
       const itemsEspera = e.cart.map(c => c.productoId).sort();
       
       const coincide = Math.abs(totalEspera - totalFactura) < 0.01 && 
@@ -820,6 +855,7 @@ const VentasModule = {
       nota,
       cart: this.cart.map(c => ({...c})),
       cartClienteId: this.cartClienteId,
+      deliveryMonto: this._montoDelivery(),
       payMethod: this.payMethod,
       pagoCon: this.pagoCon
     });
@@ -827,6 +863,7 @@ const VentasModule = {
     Modal.close();
     Toast.show('Venta guardada en espera. Puedes atender otro cliente.');
     this.cart = [];
+    this.delivery = false;
     this.cartClienteId = null;
     this.pagoCon = 0;
     this.payMethod = 'efectivo';
@@ -840,7 +877,7 @@ const VentasModule = {
       <div class="modal-head"><h3>Ventas en espera</h3><button class="modal-close" onclick="Modal.close()">✕</button></div>
       <div class="modal-body">
         ${list.length ? list.map(e => {
-          const total = e.cart.reduce((a, c) => a + c.precio * c.cantidad, 0);
+          const total = this._totalEspera(e);
           const cliente = e.cartClienteId ? (clientes.find(c => c.id == e.cartClienteId)?.nombre || 'Cliente') : 'Cliente general';
           const cta = e.datosPago && e.esperaTransferencia
             ? `<div style="font-size:12px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:6px;padding:6px 8px;margin:6px 0">
@@ -887,6 +924,7 @@ const VentasModule = {
     
     this.cart = e.cart.map(c => ({...c}));
     this.cartClienteId = e.cartClienteId;
+    this.delivery = (Number(e.deliveryMonto) || 0) > 0;
     this.payMethod = e.payMethod || 'efectivo';
     this.pagoCon = e.pagoCon || 0;
     Modal.close();
@@ -918,7 +956,7 @@ const VentasModule = {
     if (!enEspera.length || !facturas.length) return false;
     
     const enEsperaFiltrado = enEspera.filter(e => {
-      const totalEspera = e.cart.reduce((a, c) => a + c.precio * c.cantidad, 0);
+      const totalEspera = this._totalEspera(e);
       
       const coincide = facturas.some(f => {
         if (Math.abs(f.total - totalEspera) > 0.01) return false;

@@ -38,6 +38,7 @@ const PantallaModule = {
   _firmaCinta: '',
   _topCache: { clave: '', valor: null },
   _wl: null,
+
   // ── lado del cajero ─────────────────────────────────────────────────
   _pubTimer: null,
   _ultimoEstado: '',
@@ -75,7 +76,8 @@ const PantallaModule = {
 
     if (!cart.length && !catId) return this._escribir({ estado: 'menu' });
 
-    const total = cart.reduce((a, c) => a + c.precio * c.cantidad, 0);
+    const delivery = VentasModule._montoDelivery();
+    const total = cart.reduce((a, c) => a + c.precio * c.cantidad, 0) + delivery;
     const metodo = VentasModule.payMethod || 'efectivo';
     const pago = metodo === 'efectivo' ? (parseFloat(document.getElementById('pagoCon')?.value) || 0) : 0;
     this._escribir({
@@ -83,6 +85,7 @@ const PantallaModule = {
       categoriaId: catId,
       items: cart.map(c => ({ id: c.productoId, nombre: c.nombre, precio: c.precio, cantidad: c.cantidad })),
       total,
+      delivery,
       metodo,
       pagoCon: pago,
       vuelto: (total > 0 && pago >= total) ? pago - total : 0,
@@ -106,6 +109,7 @@ const PantallaModule = {
       numero: factura.numero,
       items: (factura.items || []).map(i => ({ id: i.productoId, nombre: i.nombre, precio: i.precio, cantidad: i.cantidad })),
       total: factura.total,
+      delivery: factura.delivery || 0,
       metodo: factura.metodo,
       pagoCon: factura.pagoCon || 0,
       vuelto: factura.vuelto || 0
@@ -647,6 +651,12 @@ const PantallaModule = {
               <span class="d"><b>${Helpers.esc(i.nombre)}</b><small>${this._precio(i.precio)} c/u</small></span>
               <span class="s">${this._precio(i.precio * i.cantidad)}</span>
             </div>`).join('') : `<div class="pc-ticket-vacio">Elija sus platos.<br><small>Aquí verá su pedido y su cuenta.</small></div>`}
+          ${items.length && Number(est.delivery) > 0 ? `
+            <div class="pc-line pc-line-delivery">
+              <span class="q">+</span>
+              <span class="d"><b>Delivery</b><small>Entrega a domicilio</small></span>
+              <span class="s">${this._precio(est.delivery)}</span>
+            </div>` : ''}
         </div>
         <div class="pc-ticket-foot">
           <div class="pc-total"><span>Total a pagar</span><b>${Helpers.fmt(total)}</b></div>
@@ -670,6 +680,7 @@ const PantallaModule = {
           <div class="pc-gracias-items">
             ${items.slice(0, 8).map(i => `<div><span>${i.cantidad} × ${Helpers.esc(i.nombre)}</span><b>${this._precio(i.precio * i.cantidad)}</b></div>`).join('')}
             ${items.length > 8 ? `<div class="mas"><span>y ${items.length - 8} más…</span></div>` : ''}
+            ${Number(est.delivery) > 0 ? `<div><span>Delivery</span><b>${this._precio(est.delivery)}</b></div>` : ''}
           </div>
           <div class="pc-pay-row big"><span>Total</span><b>${Helpers.fmt(est.total)}</b></div>
           ${cambio ? `

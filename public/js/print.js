@@ -337,6 +337,9 @@ const Print = {
 
       <hr class="tk-sep-solid">
       <div class="tk-total-box">
+        ${Number(f.delivery) > 0 ? `
+        <div class="tk-row"><span>Monto platos</span><span>${Helpers.fmt(f.subtotal != null ? f.subtotal : f.total - f.delivery)}</span></div>
+        <div class="tk-row"><span>Monto delivery</span><span>${Helpers.fmt(f.delivery)}</span></div>` : ''}
         <div class="tk-row grande"><span>TOTAL</span><span>${Helpers.fmt(f.total)}</span></div>
         ${pagoVueltoHTML}
       </div>

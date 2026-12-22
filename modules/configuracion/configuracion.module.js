@@ -182,6 +182,20 @@ const ConfiguracionModule = {
       </div>
     </div>
 
+    <!-- ===== DELIVERY ===== -->
+    <div data-perm="configuracion.delivery" class="panel" style="margin-bottom:14px">
+      <div class="panel-head"><div><h3> Precio del delivery</h3><div class="desc">Monto que se cobra por cada pedido con delivery. En Ventas, el cajero marca «Pedido con delivery» y este monto se suma a la factura (contado o crédito).</div></div></div>
+      <div class="panel-body">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;align-items:end">
+          <div class="field" style="margin:0"><label>Precio por pedido con delivery (RD$)</label><input type="number" id="cfgDeliveryPrecio" min="0" step="0.01" value="${Number(empresa.deliveryPrecio) || 0}"></div>
+        </div>
+        <p style="font-size:12px;color:var(--muted);margin-top:12px">La factura detalla «Monto platos» y «Monto delivery». Las facturas ya hechas conservan el monto con el que se cobraron. Con 0 la opción de delivery no se puede usar.</p>
+        <div style="margin-top:12px;text-align:right">
+          <button class="btn btn-teal" onclick="ConfiguracionModule.guardarDelivery()"> Guardar precio</button>
+        </div>
+      </div>
+    </div>
+
     <!-- ===== RESPALDO DE DATOS ===== -->
     <div data-perm-any="configuracion.respaldo,configuracion.restaurar" class="panel" style="margin-bottom:14px">
       <div class="panel-head"><div><h3> Respaldo de datos</h3><div class="desc">Descarga una copia completa del sistema o restaura una anterior</div></div></div>
@@ -411,6 +425,18 @@ const ConfiguracionModule = {
     DB.save('empresa', empresa);
     Toast.show('Descuento de cotizaciones actualizado.');
     AuditoriasModule.registrar('Descuento de cotizaciones actualizado', { activo, porcentaje: pct, desde }, 'configuracion');
+  },
+
+  guardarDelivery() {
+    if (!AuthService.tiene('configuracion.delivery')) return;
+    const precio = parseFloat(document.getElementById('cfgDeliveryPrecio').value);
+    if (isNaN(precio) || precio < 0) return Toast.show('Ingresa un precio válido (0 o más).', 'err');
+    const empresa = DB.get('empresa');
+    const anterior = Number(empresa.deliveryPrecio) || 0;
+    empresa.deliveryPrecio = Math.round(precio * 100) / 100;
+    DB.save('empresa', empresa);
+    Toast.show('Precio del delivery actualizado: ' + Helpers.fmt(empresa.deliveryPrecio));
+    AuditoriasModule.registrar('Precio de delivery actualizado', { anterior, nuevo: empresa.deliveryPrecio }, 'configuracion');
   },
 
   promoverAdmin() {

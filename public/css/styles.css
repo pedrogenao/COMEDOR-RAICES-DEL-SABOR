@@ -441,3 +441,12 @@ tbody tr:last-child td { border-bottom: none; }
 .role-matrix tr.perm-fn td:first-child { padding-left: 26px; font-weight: 400; }
 .role-matrix .perm-tag { font-size: 10px; font-weight: 600; color: var(--muted); background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 1px 7px; margin-left: 6px; vertical-align: middle; }
 .role-matrix select.perm-user-sel { padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); font-size: 12px; }
+
+
+/* Opción "Pedido con delivery" en el punto de venta */
+.delivery-opt { display: flex; align-items: center; gap: 10px; padding: 10px 12px; margin: 0 0 12px; border: 1.5px dashed var(--line, #dbe3ec); border-radius: 10px; cursor: pointer; background: #fff; transition: border-color .15s, background .15s; }
+.delivery-opt input { width: 20px; height: 20px; flex-shrink: 0; cursor: pointer; }
+.delivery-opt .delivery-t { display: flex; flex-direction: column; line-height: 1.25; }
+.delivery-opt .delivery-t b { font-size: 14px; color: var(--navy, #0f2744); }
+.delivery-opt .delivery-t small { font-size: 12px; color: var(--muted, #64758a); }
+.delivery-opt.on { border-style: solid; border-color: var(--teal, #0d9488); background: rgba(13, 148, 136, .07); }

@@ -54,6 +54,10 @@ const VentasTemplates = {
             </div>
             <div class="cart-list" id="cartList"></div>
             <div class="totals-box" id="totalsBox"></div>
+            <label class="delivery-opt ${VentasModule.delivery ? 'on' : ''}" for="posDelivery">
+              <input type="checkbox" id="posDelivery" ${VentasModule.delivery ? 'checked' : ''} onchange="this.parentNode.classList.toggle('on', this.checked); VentasModule.setDelivery(this.checked)">
+              <span class="delivery-t"><b>Pedido con delivery</b><small>${VentasModule._precioDelivery() > 0 ? 'Se suma ' + Helpers.fmt(VentasModule._precioDelivery()) + ' a la factura' : 'Sin precio configurado (Configuración)'}</small></span>
+            </label>
             <label style="font-size:12px;font-weight:600;color:var(--navy2);display:block;margin-bottom:7px">Método de pago</label>
             <div class="pay-methods" id="payMethods">
               ${['efectivo', 'tarjeta', 'transferencia', 'credito'].map(m => `<div class="pay-btn ${VentasModule.payMethod === m ? 'sel' : ''}" data-m="${m}" onclick="VentasModule.setPay('${m}')">${Helpers.payIcon(m)} ${Helpers.cap(m)}</div>`).join('')}

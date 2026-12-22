@@ -488,6 +488,7 @@ const PERMISOS = [
   // Configuración
   { id: 'configuracion.empresa',    modulo: 'configuracion', label: 'Editar datos de la empresa', heredaDe: [] },
   { id: 'configuracion.cotizacion', modulo: 'configuracion', label: 'Configurar el descuento de cotizaciones', heredaDe: [] },
+  { id: 'configuracion.delivery',   modulo: 'configuracion', label: 'Configurar el precio del delivery', heredaDe: [] },
   { id: 'configuracion.categorias', modulo: 'configuracion', label: 'Gestionar categorías de productos', heredaDe: [] },
   { id: 'configuracion.password',   modulo: 'configuracion', label: 'Cambiar la contraseña de otros usuarios', heredaDe: [], sensible: true },
   { id: 'configuracion.respaldo',   modulo: 'configuracion', label: 'Descargar respaldo de datos', heredaDe: [], sensible: true },
