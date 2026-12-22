@@ -22,7 +22,6 @@
      si el monitor está abierto en el mismo navegador, también por BroadcastChannel
      (instantáneo). El monitor solo LEE; nunca cobra ni modifica ventas.
    ===================================================================== */
-
 const PantallaModule = {
   // ── lado del monitor ────────────────────────────────────────────────
   _bc: null,
