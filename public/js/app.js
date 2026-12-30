@@ -168,7 +168,7 @@ const App = {
     }
 
     Router.renderNav();
-    // Aviso de pagos próximos (servicios, suplidores, empleados) para todos los usuarios
+    // Aviso de pagos próximos (servicios, suplidores, empleados) para los usuarios que elija el administrador
     // (no en el monitor del cliente: son datos internos del negocio)
     if (!this.esPantalla()) {
       try { RecordatoriosModule.iniciar(); } catch (e) { console.warn('Pagos programados:', e.message); }
@@ -385,7 +385,7 @@ const App = {
     if (!keys.length) return;
 
     try { this._anunciarNuevos(keys); } catch (e) { console.warn('Aviso de cambios:', e.message); }
-    if (keys.includes('recordatorios') || keys.includes('proveedores')) { try { RecordatoriosModule.actualizar(); } catch (e) { /* ignorar */ } }
+    if (keys.includes('recordatorios') || keys.includes('proveedores') || keys.includes('usuarios')) { try { RecordatoriosModule.actualizar(); } catch (e) { /* ignorar */ } }
 
     // Cambió quién puede qué (roles / usuarios): reconstruir menú y permisos
     if (keys.some(k => k === 'roles' || k === 'usuarios' || k === 'empleados')) {
