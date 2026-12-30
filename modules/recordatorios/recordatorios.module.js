@@ -3,8 +3,8 @@
    ---------------------------------------------------------------------
    El administrador registra los pagos que se repiten (servicios,
    suplidores, empleados) con su fecha de pago. Cuando faltan 3 días o
-   menos —o ya venció— TODOS los usuarios que entran ven un aviso
-   discreto en la esquina con lo que toca pagar. Al marcar «Pagado» la
+   menos —o ya venció— los usuarios elegidos por el administrador ven un
+   aviso discreto en la esquina con lo que toca pagar. Al marcar «Pagado» la
    alerta desaparece y el pago se programa para el siguiente período.
 
    Colección: DB.get('recordatorios') → [{
@@ -109,6 +109,71 @@ const RecordatoriosModule = {
     return 'Vence en ' + d + ' días';
   },
 
+  // ── QUIÉN VE LA ALERTA (lo decide el administrador) ──────────────────
+  // Se guarda en cada usuario: alertaPagos === false → no le aparece.
+  // Sin ese dato (usuarios existentes o nuevos) la alerta sí aparece.
+  veAlerta(u) { return !!u && u.alertaPagos !== false; },
+
+  _veAlertaSesion() {
+    const s = AuthService.session();
+    return !!s && this.veAlerta(AuthService.getUsers()[s.username]);
+  },
+
+  // Usuarios activos que pueden recibir la alerta (el monitor del cliente nunca la muestra)
+  _destinatarios() {
+    const users = AuthService.getUsers();
+    return Object.keys(users)
+      .filter(k => users[k] && users[k].activo !== false && !(typeof ROLES !== 'undefined' && ROLES.PANTALLA && users[k].role === ROLES.PANTALLA))
+      .map(k => ({ username: k, u: users[k] }))
+      .sort((a, b) => String(a.u.name).localeCompare(String(b.u.name)));
+  },
+
+  formDestinatarios() {
+    if (!AuthService.isAdmin()) return Toast.show('Solo el administrador puede elegir quién ve la alerta.', 'err');
+    const e = Helpers.esc;
+    Modal.open(`
+      <div class="modal-head"><h3>Quién ve la alerta de pagos</h3><button class="modal-close" onclick="Modal.close()">✕</button></div>
+      <div class="modal-body">
+        <p style="font-size:12.5px;color:var(--muted);margin-bottom:10px">Marca los usuarios a quienes les aparecerá en pantalla.</p>
+        <div class="toolbar" style="margin-bottom:10px">
+          <button class="btn btn-outline btn-sm" type="button" onclick="RecordatoriosModule.marcarTodos(true)">Marcar todos</button>
+          <button class="btn btn-outline btn-sm" type="button" onclick="RecordatoriosModule.marcarTodos(false)">Quitar todos</button>
+        </div>
+        <div id="pgDest">
+          ${this._destinatarios().map(({ username, u }) => `
+            <label style="display:flex;align-items:center;gap:10px;padding:8px 0;cursor:pointer">
+              <input type="checkbox" data-user="${e(username)}" ${this.veAlerta(u) ? 'checked' : ''} style="width:18px;height:18px;flex:none;margin:0">
+              <span><b>${e(u.name)}</b> <span style="font-size:11.5px;color:var(--muted)">${e(ROLE_LABELS[u.role] || u.role)} · ${e(username)}</span></span>
+            </label>`).join('')}
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-outline" onclick="Modal.close()">Cancelar</button>
+        <button class="btn btn-teal" onclick="RecordatoriosModule.guardarDestinatarios()">Guardar</button>
+      </div>`);
+  },
+
+  marcarTodos(valor) {
+    document.querySelectorAll('#pgDest input[data-user]').forEach(c => { c.checked = valor; });
+  },
+
+  guardarDestinatarios() {
+    if (!AuthService.isAdmin()) return;
+    const users = AuthService.getUsers();
+    const elegidos = [];
+    document.querySelectorAll('#pgDest input[data-user]').forEach(c => {
+      const u = users[c.dataset.user];
+      if (!u) return;
+      u.alertaPagos = c.checked;
+      if (c.checked) elegidos.push(c.dataset.user);
+    });
+    AuthService.saveUsers(users);
+    try { AuditoriasModule.registrar('Destinatarios de la alerta de pagos actualizados', { usuarios: elegidos.join(', ') || 'ninguno' }, 'recordatorios'); } catch (e) { /* ignorar */ }
+    Modal.close();
+    Toast.show('Guardado. La alerta le aparecerá a ' + elegidos.length + ' usuario(s).');
+    this.actualizar();
+  },
+
   // ── PÁGINA DE ADMINISTRACIÓN ─────────────────────────────────────────
   _filtro: 'todos',
 
@@ -139,10 +204,11 @@ const RecordatoriosModule = {
       <div class="panel-head">
         <div>
           <h3>Pagos programados</h3>
-          <div class="desc">Servicios, suplidores y empleados. Se avisa a todos ${this.DIAS_AVISO} días antes de la fecha de pago.</div>
+          <div class="desc">Servicios, suplidores y empleados. Se avisa a los usuarios elegidos ${this.DIAS_AVISO} días antes de la fecha de pago.</div>
         </div>
         <div class="toolbar">
           ${chip('todos', 'Todos')}${chip('servicio', 'Servicios')}${chip('suplidor', 'Suplidores')}${chip('empleado', 'Empleados')}
+          ${AuthService.isAdmin() ? '<button class="btn btn-outline btn-sm" onclick="RecordatoriosModule.formDestinatarios()">Quién ve la alerta</button>' : ''}
           <button class="btn btn-teal btn-sm" onclick="RecordatoriosModule.form()">+ Nuevo pago</button>
         </div>
       </div>
@@ -246,7 +312,7 @@ const RecordatoriosModule = {
           <input type="date" id="pgFecha" value="${v.proximoPago || ''}"></div>
         <div class="field"><label>Nota (opcional)</label>
           <input id="pgNotas" value="${Helpers.esc(v.notas || '')}" placeholder="Ej: contrato 4455, pagar en banco" maxlength="120"></div>
-        <div style="font-size:11.5px;color:var(--muted)">Se mostrará una alerta a todos los usuarios desde ${this.DIAS_AVISO} días antes de esta fecha, hasta que se marque como pagado.</div>
+        <div style="font-size:11.5px;color:var(--muted)">Se mostrará una alerta a los usuarios elegidos desde ${this.DIAS_AVISO} días antes de esta fecha, hasta que se marque como pagado.</div>
       </div>
       <div class="modal-foot">
         <button class="btn btn-outline" onclick="Modal.close()">Cancelar</button>
@@ -332,7 +398,7 @@ const RecordatoriosModule = {
   },
 
   // ═════════════════════════════════════════════════════════════════════
-  //  ALERTA EN PANTALLA (para todos los usuarios)
+  //  ALERTA EN PANTALLA (solo usuarios elegidos por el administrador)
   //  · Tarjeta compacta en la esquina, sin fondo oscuro ni bloquear nada.
   //  · Se puede minimizar a una campana con contador; no reaparece sola.
   // ═════════════════════════════════════════════════════════════════════
@@ -408,7 +474,7 @@ const RecordatoriosModule = {
     const pend = this.pendientes();
     const hayNuevo = pend.some(r => !this._visto.has(r.id + '|' + r.proximoPago));
 
-    if (!pend.length) {
+    if (!pend.length || !this._veAlertaSesion()) {
       card.hidden = true; card.innerHTML = '';
       if (bell) bell.hidden = true;
       return;
